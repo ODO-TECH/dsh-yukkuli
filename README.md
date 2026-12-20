@@ -1,5 +1,9 @@
 # 油库里朗读插件 · dsh-yukkuri
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+[![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
+
+
 > !?⑨⑨?!是正宗幻想乡口音！？
 
 **让DSH里的回复用油库里语音朗读出来(ᗜˬᗜ)**
@@ -174,7 +178,7 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 
 ## 许可
 
-代码以 **MIT** 发布，见 [LICENSE](https://github.com/ODO-TECH/dsh-yukkuli/blob/main/LICENSE)。
+代码以 **MITNC-1.0 (MIT + NO CLAUDE)** 发布，见 [LICENSE](https://github.com/ODO-TECH/dsh-yukkuli/blob/main/LICENSE)。
 
 **不包含 AquesTalk SDK 的任何二进制或词典**。AquesTalk / AqKanji2Koe 的使用条款归
 [eBike / 株式会社アクエスト](https://www.aquestalk.com/) 与 yukumo.net 所有，请自行取得并遵守其许可。
