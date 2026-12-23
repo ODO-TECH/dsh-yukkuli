@@ -27,7 +27,7 @@
 
 - **Windows**（目前只在这上面验证过）
 - **Node.js ≥ 22**、**DSH**（`dsh` 命令可用）
-- **AquesTalk SDK** —— 需自行取得，本仓库**不包含**它的二进制
+- **AquesTalk SDK** —— 需自行取得（[yukumo.net](https://www.yukumo.net/) 或下方网盘链接），本仓库**不包含**它的二进制
 - **mpv** —— 只有 TUI 端需要，Web 端不用
 
 ### 1. 放好 SDK
@@ -48,6 +48,9 @@
 `aquestalk.js`（v86 模拟）在本地跑，**不用你另外下 SDK**。
 
 装在别处就设环境变量 `YUKKURI_SDK_ROOT` 指向它。
+
+> 我也准备了官方 SDK 源文件：**<https://wwbfp.lanzout.com/b0o0mfwmb>** ，提取码 **`1qac`**。
+> 下载解压后按上面的目录结构放好即可。
 
 > ⚠️ **路径必须是纯 ASCII。** AqKanji2Koe 用 ANSI 编码读词典路径，路径里带中文会让它
 > Create 失败，报「システム辞書(aqdic.bin)が不正、または辞書パスの文字コード不正」。
@@ -182,6 +185,7 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 
 **不包含 AquesTalk SDK 的任何二进制或词典**。AquesTalk / AqKanji2Koe 的使用条款归
 [eBike / 株式会社アクエスト](https://www.aquestalk.com/) 与 yukumo.net 所有，请自行取得并遵守其许可。
+网盘里那份同样是官方文件，版权归上述各方所有；给出链接不等于再分发授权，请自行确认用途合规。
 东方 Project 及角色的相关权利归上海アリス幻樂団 / ZUN 所有。
 本项目是非官方的同人工具，与上述各方无关联。
 

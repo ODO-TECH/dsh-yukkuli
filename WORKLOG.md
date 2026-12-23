@@ -913,3 +913,34 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
   需要在新会话里 `/yukkuri on` 绑一次。
 - **运行中的 DSH 必须重启**（它 16:09 就起来了，加载的还是 0.2.8 与旧的 core 缓存）。
 - `dist/` 与 `market/index.json` 仍指 0.3.0；这一版是 0.3.1，重打包属于发布动作，等拍板。
+
+## 二十五、README 加一行「官方 SDK 源文件」下载（2026-12-23，用户给链接）
+
+### 做了什么
+
+用户给了一条蓝奏云分享（`https://wwbfp.lanzout.com/b0o0mfwmb`，提取码 `1qac`），说「我也准备了官方 SDK 的源文件」，
+要求在 README 里加一句。落在三处：
+
+| 位置 | 改动 |
+|---|---|
+| 前置条件 | 「AquesTalk SDK —— 需自行取得」→ 补「（yukumo.net 或下方网盘链接）」 |
+| 「### 1. 放好 SDK」 | `YUKKURI_SDK_ROOT` 那段之后插入引用块：链接 + 提取码 + 「下载解压后按上面的目录结构放好」 |
+| 「## 许可」 | 免责段末尾补一句：网盘里那份同样是官方文件，给出链接不等于再分发授权 |
+
+### 边界（刻意守住的三条）
+
+- **仓库里不放任何 SDK 二进制/词典** —— 只给外链。`.gitignore` 的 `sdk/` 与 `pack.cjs` 的 FORBIDDEN 清单本来就挡着，
+  包体不变，`git ls-files` 不多一个文件。
+- **README 仍写「不包含 AquesTalk SDK 的任何二进制或词典」** —— 这句在加上链接之后**依然为真**（链接不是仓库内容），
+  同时补了「版权归官方、链接不等于授权」，避免读者误以为本仓库在替官方分发。
+- **不碰工作树里 8 个未发布的改动**（`engines.dsh`、React 19 lock、测试数 122 例等）—— 这次只推文档。
+
+### 这一轮踩的坑
+
+- 本机代理 `127.0.0.1:7890` **已关**（`ProxyEnable=0`、无监听），所以要走直连；直连时 schannel 吊销检查失败：
+  `CRYPT_E_NO_REVOCATION_CHECK`。git/curl 一律要加 `-c http.schannelCheckRevoke=false` / `--ssl-no-revoke`，
+  否则看起来像「GitHub 连不上」。
+- 克隆 `dist/git-push/dsh-yukkuli/` **落后远端 1 个提交**（`00e15ce` → `f4992f0`，12-20 的 MITNC-1.0 那次），
+  工作树的 README/LICENSE 还是旧版。先 `pull --ff-only` 再改，否则会把徽章和许可证**回退掉**。
+- `market/index.json` 的 git 源 **pin 在旧提交** `dab969b`（0.3.1 的代码提交）——「发现」页装到的是那个快照，
+  README 里的新链接看不到。索引的 pin 要跟着往上抬。

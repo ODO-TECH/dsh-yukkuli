@@ -55,6 +55,9 @@ dsh --profile web --dump-config | Select-String yukkuri -Context 0,1
 └── aqtk10_win\lib64\AquesTalk.dll
 ```
 
+> 也可以直接下载我准备的官方 SDK 源文件：**<https://wwbfp.lanzout.com/b0o0mfwmb>** ，提取码 **`1qac`**。
+> 下载解压后按上面的结构放好即可（网盘里那份同样是官方文件，使用条款归 AquesTalk / yukumo.net 所有）。
+
 天子 / 帕秋莉 / 低音炮帕秋莉走 AquesTalk1 —— 那个引擎由包内的 `aquestalk.js`（v86 模拟）
 在本地跑，**不用你另外下 SDK**。
 
