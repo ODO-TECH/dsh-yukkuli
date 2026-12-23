@@ -51,6 +51,7 @@ const RUNTIME_ROOT = [
 const REPO_TREE = [
   'package.json',
   'README.md',
+  'README.en.md', // 英文版 README（仓库里直链，npm/离线包不携带）
   'LICENSE',
   '.gitignore',
   'AGENTS.md',

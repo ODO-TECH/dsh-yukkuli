@@ -3,6 +3,8 @@
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 [![declauded](https://raw.githubusercontent.com/delip/declauded/main/declauded.svg)](https://github.com/delip/declauded)
 
+[English](README.en.md) | [简体中文](README.md)
+
 
 > !?⑨⑨?!是正宗幻想乡口音！？
 

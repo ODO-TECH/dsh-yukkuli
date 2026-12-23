@@ -944,3 +944,27 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
   工作树的 README/LICENSE 还是旧版。先 `pull --ff-only` 再改，否则会把徽章和许可证**回退掉**。
 - `market/index.json` 的 git 源 **pin 在旧提交** `dab969b`（0.3.1 的代码提交）——「发现」页装到的是那个快照，
   README 里的新链接看不到。索引的 pin 要跟着往上抬。
+
+## 二十六、英文版 README（2026-12-23，用户「出一版完整的 readme_en」）
+
+### 做了什么
+
+- 新增 `README.en.md` —— 中文 README 的**完整**英文版，不是摘要：同样的章节顺序、同样的表格与代码块、
+  同样的链接（`output-chars/` 试听样本、`core/docs/角色音色对照.md`、许可与「更多文档」表全部指向同一批地址）。
+  顺手把中文 README 里那句玩梗（`!?⑨⑨?!`）和「大肥鱼」吐槽的**原味**译了出来。
+- 两份 README 顶部互相加了语言切换行：`English | 简体中文`。
+- `packaging/pack.cjs` 的 `REPO_TREE` 加 `README.en.md` —— github 通道的暂存树要带上它；
+  **npm 与离线包不带**（那两条通道只装运行文件，英文 README 对安装没用）。
+- 译名对照：灵梦 → Reimu、魔理沙 → Marisa、琪露诺 → Cirno、天子 → Tenshi、帕秋莉 → Patchouli、
+  低音炮帕秋莉 → deep-voice Patchouli。命令名、配置键、`voice` id、环境变量、文件名**一律不译**，
+  照抄就能用。
+
+### 刻意没译的
+
+- 仓库里其余文档（`plugin/README.md`、`core/README.md`、`HANDOFF.md`、`AGENTS.md`、
+  `marketplace/README.md`、`WORKLOG.md`、离线包里的 `安装.md`）**仍是中文**，
+  英文版「更多文档」表里逐条标注了 (Chinese)，不假装它们有英文版。
+- 角色对照表的文件名是中文（`core/docs/角色音色对照.md`），英文版用**百分号编码**的 URL 指过去
+  （实测 200；未编码的中文 URL 在部分客户端会被截断）。
+- 设置页里的两个中文菜单项（「油库里」「自动朗读」）在英文版里写成 `「油库里」 (Yukkuri)` /
+  `「自动朗读」 (auto-read)` —— 界面本身是中文的，译了反而找不到。

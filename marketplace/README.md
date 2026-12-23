@@ -70,7 +70,7 @@ awesome 条目里的 `tarball:` 字段是另一条免 npm 的路（让卡片展�
 
 | 项 | 现状 | 还要做的 |
 |---|---|---|
-| 仓库内容 | `main` 已含 `market/index.json` 与 `.nojekyll`（**95 文件**）；标签 `v0.3.0` 仍停在 `0ac3255`（其后都是文档/索引提交，代码相同） | 推送后核对远端 `main` 与 `pushed_at` |
+| 仓库内容 | `main` 已含 `market/index.json` 与 `.nojekyll`（**99 文件**）；标签 `v0.3.0` 仍停在 `0ac3255`（其后都是文档/索引提交，代码相同） | 推送后核对远端 `main` 与 `pushed_at` |
 | topics | ✅ `["aquestalk","cordis","dsh-plugin","touhou","tts"]`（`PUT /repos/…/topics` 200） | 无 |
 | description | ✅ 事实描述（`PATCH /repos/…` 200） | 无 |
 | license | 三份 `LICENSE`（根 / plugin / core）的 `---` 追加段**已删**，只留标准 MIT；免责声明副本在根 README「许可」 | 推送后复查 API `license.spdx_id` 应为 `MIT` |
