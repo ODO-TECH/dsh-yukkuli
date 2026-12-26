@@ -1235,6 +1235,8 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
 - 推送：`main` 由 `8150f7a` 推到 `c50f622`；`git ls-remote origin main` 与本地 HEAD 一致，
   无未推送提交。凭据走 **Windows 凭据管理器里已存的 `git:https://github.com` 条目**，
   不需要交互式登录，也不需要内联代理（本次直连成功）。
+- 市场索引（`market/index.json`，GitHub Pages 托管）里的 **0.3.1 版本 pin 从 `7cee46c` 抬到 `3b8ab99`**（含 TUI 支持的代码提交），`publishTimestamp` 同步更新为 `1798273124`；
+  版本号本身没升（仍是 0.3.1），所以市场条目仍是那一条，只是指向更靠后的提交。
 - 标签：`v0.3.0` / `v0.3.1` 已在，**未移动、未新增**；版本号仍是 0.3.1。
   `dist/npm` 等分发通道 12-24 已清理，需要产物时重跑 `node packaging/pack.cjs`。
 
