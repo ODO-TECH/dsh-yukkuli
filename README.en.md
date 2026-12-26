@@ -11,8 +11,9 @@
 **Let DSH read its own replies out loud in Yukkuri's voice (ᗜˬᗜ)**
 
 Everything is synthesized locally: text → kana → phonemes → WAV. No online TTS is called, no browser is
-required, and the audio never leaves your machine. The Web build speaks in the tab you are already looking
-at; the TUI build hands the audio over to mpv.
+required, and the audio never leaves your machine. **Both the Web build and the TUI build are supported**:
+the Web build speaks in the tab you are already looking at, the TUI build hands the audio over to mpv and
+adds footer playback controls, a global stop shortcut and multi-window coordination.
 
 - **Six voices**: Reimu / Marisa / Cirno / Tenshi / Patchouli / deep-voice Patchouli
 - **Seven emotions**: neutral, happy, angry, sad, surprised, shy, sleepy
@@ -22,6 +23,8 @@ at; the TUI build hands the audio over to mpv.
   to be synthesized
 - **Chinese works too**: kanji are converted to kana first, and numbers are read the Chinese way
   (`123` → 一百二十三)
+- **Playback controls in the TUI**: pause / resume / replay straight from the footer, `Alt+C` stops
+  everything, and several open windows never talk over each other
 
 Audio samples live in [`output-chars/`](https://github.com/ODO-TECH/dsh-yukkuli/tree/main/output-chars)
 (6 WAV files, one per voice).
@@ -87,6 +90,15 @@ Three other routes install exactly the same thing:
 The offline bundle ships with its dependencies preinstalled (Windows x64, ~27 MB), so the target machine
 does not need network access.
 
+**The Web and the TUI are separate profiles and have to be installed separately.** Install it into the profile
+you start the TUI with (the profile name is the one you pass to `dsh --profile <name>`, commonly `dsh-tui`):
+
+```bash
+dsh plugin --profile dsh-tui add github:ODO-TECH/dsh-yukkuli
+```
+
+**Restart DSH / the TUI** afterwards, just like for the Web profile.
+
 > Actually the simplest way is to hand this repository's link to your favourite assistant, and it will be
 > installed in the time it takes to sip a cup of tea. (Girl coding in progress...)
 
@@ -98,6 +110,12 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 
 You should see `- id: yukkuri-tts` / `name: dsh-yukkuri-tts`. If you do not, the plugin never made it into
 the profile — that is not a plugin bug.
+
+Check the TUI profile the same way (use your own profile name):
+
+```bash
+dsh --profile dsh-tui --dump-config | grep -A1 yukkuri-tts
+```
 
 ---
 
@@ -122,6 +140,39 @@ You can also drive it from the command line:
 /yukkuri say 那句要念的话    preview (the text that should be read)
 ```
 
+### Web build
+
+Under every assistant reply there is a row of little speakers: **▶ read this one with Yukkuri** / **⏸ stop**.
+Clicking ▶ synthesizes that message and plays it, clicking ⏸ stops it again. With several tabs open at once
+only the leader tab plays, so you never hear it twice.
+
+### TUI build
+
+In the TUI the audio is handed to **mpv** (`mpv.exe` has to be on PATH, or point `YUKKURI_MPV` at it; on Windows
+do not point at the `mpv.com` wrapper, it cannot be killed).
+
+**Footer playback controls**: the bottom-right footer always shows a `油库里` field. In fullscreen it is
+clickable with the mouse (in inline mode you can only look at it):
+
+| State | Shown as | Clicking it |
+|---|---|---|
+| Playing | `⏸ 油库里` | **pause** (the mpv process, the queue and the speaker lock are kept) |
+| Paused | `⏵ 油库里` | **resume where it stopped** |
+| Idle (just finished / just stopped) | `⏵ 油库里` | **replay the last batch** (a hint appears if nothing was read yet) |
+| Another window is playing | `⏸ 油库里` | **stop that window** |
+
+**Hard global stop**: `Alt+C` (rebindable) or `/yukkuri stop` — stops the audio of **every** TUI window and
+clears the queues. Rebind with `/yukkuri key ctrl+alt+k` (it must include ctrl or alt; it takes effect
+immediately and is saved to the configuration).
+
+**Several TUI windows at once**: only one window is allowed to speak at a time. While another window is
+playing, a new turn on your side is simply skipped (no queueing, no replaying it later) and `skipped` in
+`/yukkuri status` counts it up; `/yukkuri say` is a manual takeover and stops the other window before reading
+itself; when you send a message in another window, the old window stops within roughly a second and your
+window takes over.
+
+In the TUI, `/yukkuri on` also watches the current session only.
+
 ---
 
 ## Configuration
@@ -137,7 +188,8 @@ The settings page edits exactly this file.
   "emotion": "neutral",
   "maxKana": 100,
   "intervalMs": 1500,
-  "keepSegments": 40
+  "keepSegments": 40,
+  "tuiKey": "alt+c"
 }
 ```
 
@@ -149,6 +201,7 @@ The settings page edits exactly this file.
 | `maxKana` | maximum number of kana per segment (engine limit: 100) |
 | `intervalMs` | polling interval in milliseconds |
 | `keepSegments` | how many segments are kept in memory |
+| `tuiKey` | TUI stop shortcut (must include ctrl or alt; default `alt+c`) |
 
 ### Voices
 
@@ -198,6 +251,13 @@ election is broken; compare in a private window.
   inflates the length by roughly 2.3×, which takes even more segments.
 - **The cache is in-memory only**: it is gone when the process restarts, and it holds at most 500 entries.
 - No voice cloning, no streaming synthesis.
+- **The TUI build needs mpv**; the Web build does not.
+- **The footer cannot be clicked in inline mode** — only fullscreen supports the mouse.
+- **Web and TUI do not coordinate with each other**: the browser audio of the Web build takes no part in the
+  cross-window coordination, so having both open may produce one voice each.
+- **Switching away from a window without sending a message does not stop it** (the TUI does not expose window
+  focus).
+- **A turn that was skipped because another window was playing is never replayed later.**
 
 ---
 

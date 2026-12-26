@@ -28,7 +28,7 @@ DSH 会话结束一轮
   HTTP 路由 → 前端 / TUI 播放
 ```
 
-## 三个部件
+## 部件
 
 | 文件 | 职责 | 测什么 |
 |---|---|---|
@@ -37,6 +37,9 @@ DSH 会话结束一轮
 | `lib/poller.cjs` | 定时轮询会话事件（自带 `setInterval`） | 启动即 tick、`.unref()`、可在运行中改间隔 |
 | `lib/core-path.cjs` | 定位 core：环境变量 → 同仓库 → `node_modules` | 三层顺序、env 指错就失败、错误里带候选清单 |
 | `lib/player-tui.cjs` | TUI 侧：临时 WAV → spawn mpv → 播完删 | 队列顺序、失败隔离、清理临时文件 |
+| `lib/speaker.cjs` | TUI 跨进程状态：谁在播 / 停止请求 / 用户活动 / mkdir 锁 | claim 抢占、心跳过期、stop 单调、activity 首写者、损坏容错 |
+| `lib/presence.cjs` | 本进程协调器：claim / 心跳 / 失主即停 / origin 资格 | 用户活动抢占、停止、pending 过期 |
+| `lib/tui-ui.cjs` | TUI 停止交互：footer 字段 / 全局快捷键 / toast | 字段生命周期、换绑回滚、键名校验 |
 | `lib/index.js` | DSH 插件主体：路由 + 命令 + 轮询 | 路由注册、命令响应、生命周期 |
 | `lib/client.js` | Web 界面：回复按钮 + 设置页 | 插槽注册、组件渲染 |
 
@@ -44,7 +47,10 @@ DSH 会话结束一轮
 `lib/index.js` 必须是 ESM，而几个纯逻辑模块用 CommonJS 写（`require` 直读，测试
 不需要转译）。**改文件时别顺手把 `.cjs` 改名成 `.js`** —— 那会让它们被当成 ESM 解析而报错。
 
-除了 spawn mpv 的那一个，其余全是纯逻辑，能脱离 DSH 测 —— **23 个文件、111 项测试，不碰 DLL**。
+除了 spawn mpv / 跨进程状态 / TUI 服务集成这几个，其余是能脱离 DSH 测的纯逻辑 ——
+**28 个文件、191 项测试**。`player-tui.test.cjs` 会真写临时 WAV 并 spawn 假 mpv，
+`tui-autobind.test.cjs` 与 `tui-presence.test.cjs` 会加载真 core、真插件（需要 SDK 就位），
+跑之前设 `YUKKURI_MUTE=1`，否则测试会在扬声器里念出来。
 
 ---
 
@@ -119,7 +125,8 @@ dsh plugin --profile web remove dsh-yukkuri-tts
 node packaging/pack.cjs          # 在仓库根跑
 ```
 
-发布包对应 `dist/npm/dsh-yukkuri-tts/`：**35 个文件**（`npm pack --dry-run` 实测，解包约 194 kB）。
+> 新增了 `speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 三个 `lib` 模块，重跑 `node packaging/pack.cjs`
+> 后 npm 通道应为 38 个文件**（`npm pack --dry-run` 实测）；旧的 35 文件暂存与 tarball/zip 已于 2026-12-24 清理。
 它是**仓库根**那份清单打出来的：`plugin/lib` + `cordis.patch.yml` + `core/src` +
 `core/package.json` + 各级 README / LICENSE。`test/`、`docs/`、`demo*.cjs`、lockfile 都不进包。
 
@@ -202,7 +209,7 @@ Error: spawn EPERM
 | 路径 | 方法 | 作用 |
 |---|---|---|
 | `/dsh-yukkuri/state` | GET | 当前配置、队列长度 |
-| `/dsh-yukkuri/config` | POST | 改配置（watch / voice / emotion / enabled） |
+| `/dsh-yukkuri/config` | POST | 改配置（watch / voice / emotion / enabled / tuiKey） |
 | `/dsh-yukkuri/sessions` | GET | 会话列表（给设置页勾选） |
 | `/dsh-yukkuri/pending?after=<id>` | GET | 取待播段（**一次性投递**，拉走即消耗） |
 | `/dsh-yukkuri/release` | POST | 把没播成的段还回队列 |
@@ -210,7 +217,7 @@ Error: spawn EPERM
 | `/dsh-yukkuri/speak` | POST | 念指定的一条回复（{sessionId, messageId}） |
 | `/dsh-yukkuri/say` | POST | 立刻念一句（试听） |
 | `/dsh-yukkuri/clear` | POST | 清空队列 |
-| `/dsh-yukkuri/stats` | GET | 诊断：apply 次数 / 触发次数 / 挡住重复次数 / 队列段数 |
+| `/dsh-yukkuri/stats` | GET | 诊断：apply / 触发 / 挡住重复 / 播放 / **TUI 跳过数** / 队列段数 / TUI 交互状态 |
 
 ### 命令（Web 与 TUI 共用）
 
@@ -228,7 +235,8 @@ Error: spawn EPERM
 | `/yukkuri interval [ms]` | 轮询间隔（300-10000，**立即重启定时器**） |
 | `/yukkuri keep [n]` | 内存保留段数（5-500，改小会立刻裁掉旧的） |
 | `/yukkuri say <文本>` | 立刻念一句（TUI 下直接播放） |
-| `/yukkuri stop` | 停掉 TUI 播放队列 |
+| `/yukkuri stop` | 停掉所有 TUI 窗口的朗读（清空本窗口队列并广播停止） |
+| `/yukkuri key [组合]` | 看 / 改 TUI 停止快捷键（默认 `alt+c`） |
 
 改完就写进配置（`yukkuri-tts.json`），重启后还在。
 声源 / 情绪打错不会静默失败：会回一句「没有这个声源」并把可选项列出来。
@@ -266,8 +274,10 @@ Error: spawn EPERM
 | `/yukkuri on` | 开总开关 | 开总开关 **+ 只看当前会话** |
 | 声源 / 情绪 | 下拉框 | `/yukkuri voice` / `emotion`（不带参数即列表） |
 | 分段上限 / 轮询间隔 / 保留段数 | 只在 web 侧改 JSON 或设置页没有的项 | `maxkana` / `interval` / `keep` |
-| 播放 | 浏览器 `<audio>` | 通过 HTTP 路由（可用 mpv 播） |
+| 播放 | 浏览器 `<audio>` | 本机 mpv（同机 TUI 窗口互斥；mpv 需在 PATH 或设 `YUKKURI_MPV`） |
 | 手动念一条 | 点 ▶ | `/yukkuri say <文本>` |
+| 停止正在念的内容 | 回复下 ⏸ / 设置页停止 | footer `⏸ 油库里`（全屏可点）、`Alt+C`、`/yukkuri stop` |
+| 多窗口叠音 | 同一浏览器多标签靠服务端一次性投递 | 跨 TUI 进程单扬声器：别人在播时新轮次跳过（计入 `skipped`） |
 ---
 
 ## 配置
@@ -282,11 +292,20 @@ Error: spawn EPERM
   "emotion": "neutral",
   "maxKana": 100,
   "intervalMs": 1500,
-  "keepSegments": 40
+  "keepSegments": 40,
+  "tuiKey": "alt+c"
 }
 ```
 
 `watch` 为空 = 一个都不听（与 dsh-tts-bridge 一致，不主动出声）。
+
+`tuiKey` 是 TUI 端停止朗读的全局快捷键（必须带 `ctrl` 或 `alt`；默认 `alt+c`）。
+用 `/yukkuri key <组合>` 在 TUI 进程里改会立即换绑并写回配置；从 Web 或
+`POST /dsh-yukkuri/config {tuiKey}` 改只写配置，其他进程下次启动才生效（配置不跨进程热重载）。
+
+TUI 多窗口协调用的状态文件与配置**同目录**（默认 `<DSH_HOME>/`），前缀取配置文件名：
+`yukkuri-tts.speaker.json` / `.stop.json` / `.activity.json` / `.lock/`。
+只写 instance / pid / 时间 / sessionId / turn / seq，**不写对话文本、不写 WAV**。
 
 ---
 
@@ -352,12 +371,20 @@ core 的运行时依赖（实测版本）：
 
 ### 4. mpv —— 只有 TUI 需要
 
-默认从 `PATH` 里找 `mpv`，可用 `YUKKURI_MPV` 覆盖，或调用时传 `mpvPath`。
+默认从 `PATH` 里找 mpv（Windows 找 `mpv.exe`，避开只做控制台的 `mpv.com` 包装器；
+否则停止时只杀掉包装器，真正发声的 `mpv.exe` 会继续播到结尾），可用 `YUKKURI_MPV` 覆盖，
+或调用时传 `mpvPath`。
 Web 端不用它（走浏览器 `<audio>`）。
 
 ### 5. Node / DSH 版本
 
-实测通过的环境：Node **v24.13.0**（`package.json` 声明 `>=22`）、DSH **0.2.2-rc.1**。
+实测通过的环境（2026-12-23）：Windows / Node **v26.14.0** / DSH **0.3.0-rc.2**（Web profile）。
+根清单的 `engines.dsh` 声明 `^0.3.0-rc.2`；插件自己的 Node 下限仍是 `>=22`，
+而 DSH 0.3.0-rc.2 自身要求 Node `^24.22.3 || >=26.13.1`。
+TUI 在当前 DSH 上已做静态契约检查、单测与插件级假 ctx 集成测试（2026-12-26：28 文件 / 193 例）；
+2026-12-24 已在隔离测试 home 的真 TUI 0.21.3 里验过自动朗读、`/yukkuri say` 与 `Alt+C` 停止
+（含 Windows `mpv.exe` 终止）；2026-12-25 已把修复后的 39 文件快照装进真实 `dsh-tui` profile 并启用插件
+（旧文件备份在该 profile 的 `.yukkuri-backup-202612251515`），**重启 TUI 后生效**（手测清单见 `WORKLOG.md` 第二十七章）。
 
 
 ---
@@ -454,6 +481,43 @@ TUI 里也能改：`/yukkuri mode tui`。判断结果在两处可见：
 `/dsh-yukkuri/stats` 里的 `plays` 是**真正交给播放器**的段数（`/state` 的 `diag.plays` 同值）。
 它比 `segments` 小，就说明这一环在挡。
 
+### TUI 播放控制（暂停 / 继续 / 重播 / 停止）与多窗口单扬声器（2026-12-23 起）
+
+TUI 的 footer 字段常驻在右下角（空闲也在），鼠标点击与快捷键分工明确：
+
+| 入口 | 怎么用 | 前提 |
+|---|---|---|
+| footer 字段（本窗口在播） | 显示 `⏸ 油库里`，点击**暂停**（通过 mpv `--input-ipc-server` 管道暂停，进程、队列、扬声器锁都保留） | fullscreen + 鼠标；inline 不可点 |
+| footer 字段（本窗口暂停中） | 显示 `⏵ 油库里`，点击**从原处继续**（若锁已不在自己手里会先尝试抢占） | 同上 |
+| footer 字段（空闲 / 刚播完 / 刚被停） | 常驻显示 `⏵ 油库里`，点击**重播本窗口上一批朗读**（内存里缓存最近一批最多 32 段 WAV；没播过时 toast 提示） | 同上 |
+| footer 字段（另一个窗口在播） | 显示 `⏸ 油库里`，点击**停止**那个窗口的朗读 | 同上 |
+| 快捷键 | 默认 `Alt+C`（`/yukkuri key <组合>` 可改），始终**全局硬停**并清暂停态 | TUI 0.21.3 的 `tuiShortcuts` 服务可用 |
+| 命令 | `/yukkuri stop`，同全局硬停 | 任何模式；会广播到所有 TUI 窗口 |
+
+- 另有 `tuiToast` 提示；三者都是 `ctx.inject` 软获取，旧 TUI / Web 端没有这些服务时安静降级。
+- 展示状态分为空闲 / 本窗口在播 / 本窗口暂停 / 另一个窗口在播四种；状态没变不重写，
+  更新前先 dispose 旧字段（避免给 activation 累积 effect）。
+- 暂停时来新段或执行 `/yukkuri say` 会自动解除 mpv 暂停，避免新段卡在暂停进程后面。
+- footer 插件字段若在 `/settings → statusBar.pluginFields` 被关闭，就用快捷键 / 命令。
+
+**多窗口单扬声器**（`speaker.cjs` + `presence.cjs`）：
+
+- 播放前先 claim：无主 / 已过期 / 同 pid 可以拿；活的别的进程在播 → 本轮跳过，
+  计入 `stats.skipped`，**不排队补播**（宁漏不叠）。
+- 播放中按 `YUKKURI_PRESENCE_POLL_MS`（默认 1s）心跳；失去所有权或收到全局 stop，
+  下一 tick（默认约 1 秒内）停本地并释放。
+- 每条真实用户消息（`user/message` 且 `source.kind === 'user'`）写 activity + 单调 stop；
+  同一 `sessionId:seq` 只有第一个窗口是 origin；各窗口下一 tick 停掉旧朗读，
+  origin 窗口在对应轮次结束时有一次 takeover 资格（`turn/end` 会清掉未消费的资格）。
+- `stop.json` 的 `at` 单调递增，已见过的旧 stop 不会重新生效。
+- 状态文件只含协调字段（instance / pid / 时间 / sessionId / turn / seq），损坏或缺失按无状态处理；
+  mkdir 锁陈旧 2 秒回收，抢不到锁宁可不播。
+
+**验证边界**：单元 / 集成覆盖见 `speaker.test.cjs` / `presence.test.cjs` / `tui-ui.test.cjs` /
+`tui-presence.test.cjs`（假 ctx、无 webServer、真 core 静音）；真机 TUI 手测清单见
+`WORKLOG.md` 第二十七章，**本次未实际启动 TUI 验收**。已知限制（焦点不可知、inline 不可点、
+Web 不协调、跨窗口补播、接管尾音、profile 默认 disabled）见上面的「已知限制」。
+
 ### 改完 package.json 检查 BOM
 
 DSH 用 `JSON.parse` 读本包的 `package.json`，开头带 UTF-8 BOM 时会打印
@@ -514,6 +578,7 @@ DSH 会把整个命令判失败：
 | `YUKKURI_CORE_PATH` | core 的 `src` 目录（core 随包分发，正常**不用设**；指错会当场报错） |
 | `YUKKURI_CFG_PATH` | 配置文件的完整路径（测试用；默认 `<DSH_HOME>/yukkuri-tts.json`） |
 | `YUKKURI_INTERVAL_MS` | 轮询间隔，默认 1500 |
+| `YUKKURI_PRESENCE_POLL_MS` | TUI 跨窗口协调器轮询间隔，默认 1000（停播/接管延迟约等于它） |
 | `YUKKURI_MPV` | mpv 可执行文件路径 |
 | `YUKKURI_KEEP_INSTANCES` | 设为 `1` 时，新实例**不**停掉旧实例的轮询（只为测幂等闸门，平时别设） |
 | `YUKKURI_MUTE` | 设为 `1` 时 TUI 播放器只记账不 spawn mpv（跑测试用，免得扬声器突然出声） |
@@ -537,6 +602,12 @@ DSH 会把整个命令判失败：
 | 段落只保留最近 40 个 | 内存上限，长会话翻历史取不到旧音频 |
 | 音频不落盘 | 刷新页面后旧段取不回来（但会重新合成，很快） |
 | TUI 的 `on` 只读当前会话 | 按需求设计，TUI 没有「听谁」的界面 |
+| TUI 不知道哪个终端有焦点 | TUI 未暴露焦点事件：**只是切窗口不发消息不会停**；在另一个窗口发消息后旧窗口约 1 秒内停 |
+| inline 模式下 footer 字段不可点击 | 鼠标点击只在 fullscreen 有效；inline 用快捷键或 `/yukkuri stop` |
+| Web 的 `<audio>` 不参与 TUI 协调 | Web 与 TUI 同时念同一轮仍可能各自出声；TUI 停止不会停掉浏览器已开始的音频 |
+| 同一轮跨窗口可能「补播」 | 单扬声器只保证正常情况下不叠音；某窗口延迟到另一个播完才处理同一轮时，仍可能再播一次 |
+| 接管瞬间最多约 1 秒叠音 | 协调器靠轮询（默认 1s）发现所有权变化；被抢占的旧窗口最多再响一个轮询周期才停 |
+| TUI profile 可能默认关闭本插件 | 本机 `dsh-tui` 的 `cordis.patch.yml` 里曾写 `- id: yukkuri-tts` / `disabled: true`；要在 TUI 用，先删掉/改为 `false`，再重装并重启 |
 ---
 
 ## 手动朗读 vs 自动朗读（两条独立的路）

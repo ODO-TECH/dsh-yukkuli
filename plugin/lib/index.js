@@ -7,15 +7,19 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname, basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
 
 import { createWatcher } from './watch.cjs';
 import { createPoller } from './poller.cjs';
 import { createPipeline } from './pipeline.cjs';
 import { createTuiPlayer } from './player-tui.cjs';
 import { resolveCorePath } from './core-path.cjs';
+import { createSpeaker } from './speaker.cjs';
+import { createPresence } from './presence.cjs';
+import { createTuiUi, normalizeTuiKey, comboLabel } from './tui-ui.cjs';
 
 export const name = 'yukkuri-tts';
 
@@ -46,10 +50,13 @@ const stats = G.__yukkuriStats || (G.__yukkuriStats = {
   triggers: 0,      // onTurn 被调了几次
   dups: 0,          // 其中被幂等挡掉的
   plays: 0,         // 真正交给播放器（TUI 的 mpv）的段数
+  skipped: 0,       // 因配它 TUI 窗口在播而跳过的轮次数
   turns: [],        // 最近触发记录（最多 50 条）
 });
 // 老进程里可能已经有一份没有 plays 字段的表（热重载），补上
 if (typeof stats.plays !== 'number') stats.plays = 0;
+// 因其它 TUI 窗口在播而主动跳过（不叠音）的轮次数；老进程热重载时补上
+if (typeof stats.skipped !== 'number') stats.skipped = 0;
 
 // 播放层面的去重：同一段音频在这个进程里最多播一次。
 //
@@ -105,6 +112,8 @@ const DEFAULTS = {
   // 而「默认值指向空气」的现场只有一句 koffi 的「找不到指定的模块」——
   // 不提路径、不提 SDK，用户只感到「不响了」。
   sdkRoot: '',
+  // TUI 端停止朗读的快捷键（必须带 ctrl 或 alt；/yukkuri key 可改）
+  tuiKey: 'alt+c',
 };
 
 const MODES = ['auto', 'tui', 'web'];
@@ -115,12 +124,15 @@ const fail = (text) => ({ kind: 'error', text });
 function loadCfg() {
   try {
     const raw = JSON.parse(readFileSync(CFG_PATH, 'utf8'));
-    return {
+    const merged = {
       ...DEFAULTS,
       ...raw,
       watch: Array.isArray(raw.watch) ? raw.watch.map(String) : [],
       mode: MODES.includes(raw.mode) ? raw.mode : DEFAULTS.mode,
     };
+    const tk = normalizeTuiKey(merged.tuiKey);
+    merged.tuiKey = tk.ok ? tk.key : DEFAULTS.tuiKey;
+    return merged;
   } catch {
     return { ...DEFAULTS };
   }
@@ -158,14 +170,46 @@ const JSON_HEADERS = {
 export function apply(ctx) {
   const cfg = loadCfg();
   const say = (m) => console.log('[油库里] ' + m);
+  // 可选服务统一软注入：旧版 TUI / Web 没有服务时安静降级。
+  const softInject = (name, onReady, errorLabel = '') => {
+    try {
+      ctx.inject([name], (scope) => {
+        const service = scope && scope[name];
+        if (service) onReady(service);
+      });
+    } catch (err) {
+      if (errorLabel) say(errorLabel + ': ' + (err && err.message));
+    }
+  };
+
+  // 进程级宿主记录（热重载时让新实例停掉旧实例的轮询、TUI 播放与交互）。
+  // 幂等表/段表等仍在 globalThis，见文件顶部。
+  const host = G.__yukkuriHost || (G.__yukkuriHost = { owner: null, stopPolling: null, stopPlayback: null });
+  // 测试用：把这个打开就能让两份实例同时跑，用来验证「轮次幂等」本身
+  const keepOld = process.env.YUKKURI_KEEP_INSTANCES === '1';
+  if (!keepOld) {
+    if (typeof host.stopPolling === 'function') {
+      try {
+        host.stopPolling();
+        say('上一份实例还在跑，已停掉它的轮询');
+      } catch (err) {
+        say('停旧实例轮询失败: ' + (err && err.message));
+      }
+    }
+    // 先停旧 TUI 播放/交互（释放 footer 字段、快捷键、扬声器锁），新实例随后才注册，
+    // 否则同进程热重载会撞上「字段/快捷键已存在」而安静失败。
+    if (typeof host.stopPlayback === 'function') {
+      try {
+        host.stopPlayback();
+      } catch (err) {
+        say('停旧实例 TUI 失败: ' + (err && err.message));
+      }
+    }
+  }
 
   // 可选服务：拿不到就降级，不影响插件加载
   let sessionTitle = null;
-  try {
-    ctx.inject(['sessionTitle'], (scope) => {
-      sessionTitle = scope.sessionTitle;
-    });
-  } catch {}
+  softInject('sessionTitle', (service) => { sessionTitle = service; });
 
   const titleOf = (s) => {
     if (!sessionTitle) return '(未命名)';
@@ -181,7 +225,8 @@ export function apply(ctx) {
   const require = createRequire(import.meta.url);
   let coreMod = null;
   let pipeline = null;
-  let wavSeconds = (buf) => (buf && buf.length > 44 ? (buf.length - 44) / 2 / 16000 : 0);
+  const defaultWavSeconds = (buf) => (buf && buf.length > 44 ? (buf.length - 44) / 2 / 16000 : 0);
+  let wavSeconds = defaultWavSeconds;
 
 
   // ---------- SDK 路径 ----------
@@ -241,12 +286,16 @@ export function apply(ctx) {
 
   function coreConfigMod() {
     applySdkEnv();
-    const resolved = resolveCorePath({
+    const resolved = resolveCore();
+    if (!coreModulesFresh(resolved.path)) clearCoreCache(resolved.path);
+    return { mod: require(resolved.path + '/config'), path: resolved.path };
+  }
+
+  function resolveCore() {
+    return resolveCorePath({
       siblingBase: fileURLToPath(new URL('../../core/src', import.meta.url)),
       resolveModule: (id) => require.resolve(id),
     });
-    if (!coreModulesFresh(resolved.path)) clearCoreCache(resolved.path);
-    return { mod: require(resolved.path + '/config'), path: resolved.path };
   }
 
   /** SDK 自检。core 自己都加载不了时也要返回同一种形状，不能让 status 抛异常。 */
@@ -282,15 +331,12 @@ export function apply(ctx) {
   /** 换 SDK 后清掉 core 的模块缓存，否则新 env 不会生效。 */
   function reloadCore() {
     try {
-      const prefix = resolveCorePath({
-        siblingBase: fileURLToPath(new URL('../../core/src', import.meta.url)),
-        resolveModule: (id) => require.resolve(id),
-      }).path;
+      const prefix = resolveCore().path;
       clearCoreCache(prefix);
     } catch {}
     coreMod = null;
     pipeline = null;
-    wavSeconds = (buf) => (buf && buf.length > 44 ? (buf.length - 44) / 2 / 16000 : 0);
+    wavSeconds = defaultWavSeconds;
   }
 
   /** 合成失败时先问 SDK 在不在：不在就只提示一次，并带上路径与动作。 */
@@ -312,10 +358,7 @@ export function apply(ctx) {
     // core 路径：环境变量 > 同仓库的 ../core/src > node_modules/yukkuri-core
     // 三条都不通就抛出带候选清单的错误 —— 这里没有写死的本机路径兜底，
     // 写死的那种兜底在作者机器上永远「刚好能用」，在别人机器上指向空气。
-    const resolved = resolveCorePath({
-      siblingBase: fileURLToPath(new URL('../../core/src', import.meta.url)),
-      resolveModule: (id) => require.resolve(id),
-    });
+    const resolved = resolveCore();
     const corePath = resolved.path;
 
     // SDK 换过之后缓存里的 core 还指着旧路径：清掉再加载
@@ -332,7 +375,7 @@ export function apply(ctx) {
     try {
       wavSeconds = require(corePath + '/wav').wavSeconds;
     } catch {
-      wavSeconds = (buf) => (buf && buf.length > 44 ? (buf.length - 44) / 2 / 16000 : 0);
+      wavSeconds = defaultWavSeconds;
     }
 
     pipeline = createPipeline({
@@ -345,13 +388,217 @@ export function apply(ctx) {
     return coreMod;
   }
 
+  // ---- TUI 播放协调（跨进程单扬声器）与 TUI 交互 ----
+  // 状态文件与配置同目录，前缀取配置文件名：
+  //   生产：<DSH_HOME>/yukkuri-tts.{speaker,stop,activity}.json + yukkuri-tts.lock/
+  //   测试：YUKKURI_CFG_PATH 到不同文件时自动隔离
+  const STATE_DIR = dirname(CFG_PATH);
+  const STATE_PREFIX = basename(CFG_PATH, extname(CFG_PATH)) || 'yukkuri-tts';
+
+  let presence = null;
+  let tuiUi = null;
+  let flushTuiServices = () => {};
+  let monitorBootTimer = null;
+  let tuiBootTimer = null;
+
   // TUI 播放器：TUI 端没有 webServer，只能自己 spawn mpv
   const tuiPlayer = createTuiPlayer({
     onError: (err, info) => say('TUI 播放失败: ' + (err && err.message)),
     // YUKKURI_MUTE=1：只记账不 spawn。测试会加载真 core 与真插件，
     // 不静音的话跑一次单测就会在用户扬声器里念好几遍。
     mute: process.env.YUKKURI_MUTE === '1',
+    // 播放状态变化立即驱动协调器（心跳/释放/停播）
+    onState: (state) => {
+      if (presence) presence.tick();
+    },
   });
+
+  const speaker = createSpeaker({
+    dir: STATE_DIR,
+    prefix: STATE_PREFIX,
+    instance: randomUUID(),
+    pid: process.pid,
+    log: say,
+  });
+
+  tuiUi = createTuiUi({
+    key: cfg.tuiKey,
+    log: say,
+    // 快捷键（默认 Alt+C）专用入口：始终全局硬停（停本地 + 释放锁 + 写全局 stop）
+    onStop: () => {
+      let r = null;
+      try {
+        r = presence ? presence.stopAll() : null;
+      } catch (err) {
+        say('停止 TUI 朗读失败: ' + (err && err.message));
+      }
+      const active = !!(r && (r.localStopped || (r.view && r.view.playing)));
+      if (tuiUi) {
+        try { tuiUi.toast(active ? '已停止油库里朗读' : '当前没有 TUI 窗口在朗读'); } catch {}
+      }
+    },
+    // footer 点击入口（与快捷键分开）：在播→暂停、暂停→继续、别人在播→停、空闲→重播上一批
+    onToggle: (view) => onFooterClick(view),
+  });
+
+  // 本窗口最近一批播放的 WAV（Buffer 已存在，不额外占合成开销），供空闲时点击 ▶ 重播
+  let lastSegments = [];
+  const MAX_REPLAY_SEGMENTS = 32;
+  function rememberBatch(entries) {
+    if (Array.isArray(entries) && entries.length) {
+      lastSegments = entries
+        .filter((e) => e && e.wav && e.wav.length)
+        .map((e) => ({ wav: e.wav, meta: e.meta || {} }))
+        .slice(-MAX_REPLAY_SEGMENTS);
+    }
+  }
+
+  function onFooterClick(view) {
+    try {
+      if (tuiPlayer.isPlaying()) {
+        if (tuiPlayer.isPaused()) {
+          const v = presence.view();
+          if (!v.mine && !presence.claimForPlayback({ takeover: true, countSkip: false })) {
+            tuiUi.toast('另一个窗口正在朗读，未能继续');
+            return;
+          }
+          tuiPlayer.resume();
+          tuiUi.toast('继续朗读');
+        } else {
+          tuiPlayer.pause();
+          tuiUi.toast('已暂停（再点一下继续）');
+        }
+        presence.tick();
+        return;
+      }
+      if (view && view.playing) {
+        // 另一个窗口在播：点 footer 的 ⏸ 仍按原语义停止朗读
+        const r = presence.stopAll();
+        const active = !!(r && (r.localStopped || (r.view && r.view.playing)));
+        tuiUi.toast(active ? '已停止油库里朗读' : '当前没有 TUI 窗口在朗读');
+        return;
+      }
+      if (!lastSegments.length) {
+        tuiUi.toast('还没有可重播的朗读');
+        return;
+      }
+      if (!presence.claimForPlayback({ takeover: true, countSkip: false })) {
+        tuiUi.toast('无法取得扬声器（另一个窗口正在朗读）');
+        return;
+      }
+      tuiPlayer.stop();
+      const batch = lastSegments.slice();
+      for (const seg of batch) tuiPlayer.play(seg.wav, seg.meta);
+      presence.tick();
+      tuiUi.toast('重播上一批朗读（' + batch.length + ' 段）');
+    } catch (err) {
+      say('处理 footer 点击失败: ' + (err && err.message));
+    }
+  }
+
+  presence = createPresence({
+    speaker,
+    player: tuiPlayer,
+    pollMs: Number(process.env.YUKKURI_PRESENCE_POLL_MS) || 1000,
+    log: say,
+    onView: (view) => {
+      flushTuiServices();
+      if (tuiUi) tuiUi.refresh(view);
+    },
+    onSkipped: () => {
+      stats.skipped += 1;
+    },
+  });
+
+  // TUI 侧 teardown（幂等）：停本地 mpv、清 footer/快捷键、释放扬声器锁。
+  // 关闭/热重载/插件 dispose 都会走这里；新实例也会通过 host.stopPlayback 调用它。
+  let tornDown = false;
+  const teardownTui = () => {
+    if (tornDown) return;
+    tornDown = true;
+    if (monitorBootTimer) { clearTimeout(monitorBootTimer); monitorBootTimer = null; }
+    if (tuiBootTimer) { clearInterval(tuiBootTimer); tuiBootTimer = null; }
+    try { presence.dispose(); } catch (err) { say('释放 TUI 协调失败: ' + (err && err.message)); }
+    try { tuiUi.dispose(); } catch (err) { say('清理 TUI 交互失败: ' + (err && err.message)); }
+    try { tuiPlayer.dispose(); } catch (err) { say('清理 TUI 播放器失败: ' + (err && err.message)); }
+  };
+  try {
+    ctx.effect(() => () => { teardownTui(); });
+  } catch (err) {
+    say('注册 TUI 清理失败: ' + (err && err.message));
+  }
+  host.stopPlayback = teardownTui;
+
+  // TUI 服务一律软注入；缺失（Web / 旧 TUI）或 fake ctx 传空 scope 都安静降级。
+  // 绝不能加进 export const inject —— TUI 没有 webServer 等，会让整个插件拒载。
+  // 注意：TUI 的 setField / shortcuts.register / list 会校验服务绑定的 ctx 与调用时
+  // AsyncLocalStorage 里的 activation token 属于同一个 fiber。ctx.inject 回调跑在子
+  // fiber 的 token 里，而监控定时器 / presence.tick 回调带的是外层 apply fiber 的 token。
+  // 服务代理用 ctx.get(name, false) 绑定外层 ctx 后，若仍在 ctx.inject 回调里调 setField
+  // 或 register，会因子 token ≠ 外层 fiber 被判为 stale activation（返回 noop，不抛错），
+  // 造成常驻 footer 不显示、快捷键没注册。因此这里只记录引用并标脏，真正的服务调用全部
+  // 推迟到外层 apply 创建的定时器或 presence.tick（外层 token）里执行。
+  let tuiServiceSeen = false;
+  let monitorStarted = false;
+  const tuiServices = { tuiStatus: null, tuiShortcuts: null, tuiToast: null };
+  const dirtyTui = new Set();
+  const ownTuiService = (name, scopeService) => {
+    try {
+      if (typeof ctx.get === 'function') {
+        const bound = ctx.get(name, false);
+        if (bound) return bound;
+      }
+    } catch {}
+    return scopeService;
+  };
+  flushTuiServices = () => {
+    if (tornDown || dirtyTui.size === 0) return;
+    for (const name of ['tuiStatus', 'tuiShortcuts', 'tuiToast']) {
+      if (!dirtyTui.has(name)) continue;
+      dirtyTui.delete(name);
+      const service = tuiServices[name];
+      if (!service) continue;
+      if (name === 'tuiStatus') tuiUi.setStatus(service);
+      else if (name === 'tuiShortcuts') tuiUi.setShortcuts(service);
+      else tuiUi.setToast(service);
+    }
+  };
+  const attachTuiService = (name, label) => {
+    softInject(name, (service) => {
+      tuiServiceSeen = true;
+      tuiServices[name] = ownTuiService(name, service);
+      dirtyTui.add(name);
+    }, label);
+  };
+  attachTuiService('tuiStatus', 'TUI 状态栏服务接入失败');
+  attachTuiService('tuiShortcuts', 'TUI 快捷键服务接入失败');
+  attachTuiService('tuiToast', 'TUI 提示服务接入失败');
+  // 下面两个定时器都在外层 apply 里创建（继承外层 activation token）。
+  // TUI 服务晚于 0ms 才挂载也能接上；服务全部接上后停掉外层 interval，后续由
+  // presence 定时 tick（同样是外层 token）里的 flushTuiServices 兜底。
+  let bootTries = 0;
+  const bootTui = () => {
+    if (tornDown) {
+      if (monitorBootTimer) { clearTimeout(monitorBootTimer); monitorBootTimer = null; }
+      if (tuiBootTimer) { clearInterval(tuiBootTimer); tuiBootTimer = null; }
+      return;
+    }
+    bootTries += 1;
+    flushTuiServices();
+    if (!monitorStarted && tuiServiceSeen) {
+      monitorStarted = true;
+      presence.startMonitor();
+      presence.tick();
+    }
+    if ((monitorStarted && dirtyTui.size === 0) || bootTries >= 120) {
+      if (tuiBootTimer) { clearInterval(tuiBootTimer); tuiBootTimer = null; }
+      if (monitorBootTimer) { clearTimeout(monitorBootTimer); monitorBootTimer = null; }
+    }
+  };
+  monitorBootTimer = setTimeout(bootTui, 0);
+  if (typeof monitorBootTimer.unref === 'function') monitorBootTimer.unref();
+  tuiBootTimer = setInterval(bootTui, 500);
+  if (typeof tuiBootTimer.unref === 'function') tuiBootTimer.unref();
 
   // webServer 是否真的挂上了（决定路由要不要注册）
   let hasWebServer = false;
@@ -363,7 +610,6 @@ export function apply(ctx) {
   // 于是插件在 TUI 里会以为前端在听，把音频全塞进 /pending，而 TUI 没有浏览器 ——
   // 表现就是「插件加载了、开关开着、一句不响」。这个 bug 真发生过（0.2.4）。
   let clientPolls = 0;
-  let lastClientPollAt = 0;
 
   /**
    * 有没有浏览器接上过。
@@ -433,16 +679,34 @@ export function apply(ctx) {
     };
     segments.set(id, item);
     order.push(id);
+    trimSegments();
+    return item;
+  }
 
+  function trimSegments() {
     while (order.length > cfg.keepSegments) {
       segments.delete(order.shift());
     }
-    return item;
   }
 
   // ---------- 监听到一轮结束 ----------
   const watcher = createWatcher({
     onError: (err, id) => say('监听出错 [' + id + ']: ' + (err && err.message)),
+    // 真实用户发消息：写 activity + stop，让所有窗口（包括本窗口）停掉旧朗读。
+    // watcher 会扫描未监听会话的新事件来发现活动；这里只做轻量的文件写入。
+    onActivity: (info) => {
+      try {
+        presence.noteActivity(info);
+      } catch (err) {
+        say('处理用户活动失败: ' + (err && err.message));
+      }
+    },
+    // 轮次结束（含失败/取消）：清掉未消费的 pending，避免陈旧资格带给下一轮
+    onTurnEnd: ({ sessionId, turn }) => {
+      try {
+        presence.turnEnded(sessionId, turn);
+      } catch {}
+    },
     onTurn: async ({ sessionId, turn, text }) => {
       stats.triggers += 1;
 
@@ -457,6 +721,10 @@ export function apply(ctx) {
 
       stats.turns.push({ sessionId, turn, at: Date.now(), chars: text.length });
       if (stats.turns.length > MAX_STATS_TURNS) stats.turns.shift();
+
+      // 活跃窗口优先：这一轮如果对应一次真实用户活动，就允许抢占；
+      // 否则只能 claim（别人在播就跳过）。在第一个 await 之前同步消费。
+      const wantTakeover = presence.consumePending(sessionId, turn);
 
       if (!cfg.enabled) {
         say('朗读已关闭，跳过这一轮');
@@ -480,11 +748,22 @@ export function apply(ctx) {
         // Web：段留在内存里等前端拉。
         // TUI：直接交给 mpv 播 —— 但同一段只播一次。
         if (mode === 'tui') {
-          for (const item of items) {
-            if (playedIds.has(item.id)) continue;
-            playedIds.add(item.id);
-            stats.plays += 1;
-            tuiPlayer.play(item.wav, { sessionId, turn: item.turn, text: item.text });
+          const playable = items.filter((item) => !playedIds.has(item.id));
+          if (playable.length) {
+            // 跨进程互斥：拿不到扬声器就跳过这一轮，不排队补播（宁漏不叠）
+            if (!presence.claimForPlayback({ takeover: wantTakeover, sessionId, turn })) {
+              say('另一个 TUI 窗口正在朗读，本轮跳过（不叠音）');
+              return;
+            }
+            rememberBatch(playable.map((item) => ({
+              wav: item.wav,
+              meta: { sessionId, turn: item.turn, text: item.text },
+            })));
+            for (const item of playable) {
+              playedIds.add(item.id);
+              stats.plays += 1;
+              tuiPlayer.play(item.wav, { sessionId, turn: item.turn, text: item.text });
+            }
           }
 
           if (playedIds.size > MAX_PLAYED) {
@@ -557,7 +836,6 @@ export function apply(ctx) {
 
   // ---------- 路由 ----------
   // 路由只在 webServer 存在时注册（TUI 没有 webServer，这里什么都不做）
-  let routesMounted = 0;
   const route = (path, handler) => {
     try {
       ctx.inject(['webServer'], (scope) => {
@@ -566,6 +844,9 @@ export function apply(ctx) {
           scope.webServer.register({
             kind: 'exact',
             path,
+            // DSH 0.2.2-rc.2 起路由默认要求认证；显式写出来，避免以后默认值变化时
+            // 配置、试听和 SDK 路径这些写接口悄悄变成匿名可访问。
+            auth: 'required',
             handler: async (req, res) => {
               try {
                 await handler(req, res);
@@ -579,7 +860,6 @@ export function apply(ctx) {
             },
           })
         );
-        routesMounted += 1;
       });
     } catch (err) {
       say('跳过路由 ' + path + '：' + (err && err.message));
@@ -603,6 +883,7 @@ export function apply(ctx) {
         triggers: stats.triggers,
         dups: stats.dups,
         plays: stats.plays,
+        skipped: stats.skipped,
       },
       // 声音往哪送（诊断 TUI 不响时先看这个）
       mode: cfg.mode,
@@ -628,6 +909,8 @@ export function apply(ctx) {
       dups: stats.dups,
       // 真正交给播放器的段数。它比 segments 小，就说明 playedIds 在挡重复播放。
       plays: stats.plays,
+      // 因其它 TUI 窗口正在播而主动跳过的轮次数（跨进程单扬声器）
+      skipped: stats.skipped,
       seenTurns: seenTurns.size,
       segments: order.length,
       polls,
@@ -638,6 +921,13 @@ export function apply(ctx) {
       mode: cfg.mode,
       deliver: deliverMode(),
       clientPolls,
+      tui: (() => {
+        try {
+          return { ui: tuiUi.describe(), presence: presence.view(), key: cfg.tuiKey };
+        } catch (err) {
+          return { error: String(err && err.message) };
+        }
+      })(),
       turns: stats.turns.slice(-20),
     });
   });
@@ -732,6 +1022,13 @@ export function apply(ctx) {
     for (const k of ['enabled', 'voice', 'emotion', 'maxKana', 'intervalMs', 'keepSegments']) {
       if (body[k] !== undefined) cfg[k] = body[k];
     }
+    if (body.tuiKey !== undefined) {
+      const norm = normalizeTuiKey(body.tuiKey);
+      if (!norm.ok) return reply(res, 400, { ok: false, error: 'TUI 快捷键不可用：' + norm.error });
+      const r = tuiUi.setKey(norm.key);
+      if (!r.ok) return reply(res, 400, { ok: false, error: 'TUI 快捷键不可用：' + (r.error || norm.key) });
+      cfg.tuiKey = r.key || norm.key;
+    }
     if (body.sdkRoot !== undefined) {
       const want = String(body.sdkRoot || '').trim();
       if (!want) {
@@ -802,7 +1099,6 @@ export function apply(ctx) {
   route(P + '/pending', async (req, res) => {
     // 有人在轮询 = 有浏览器在听。deliverMode() 靠它区分 TUI 和 Web。
     clientPolls += 1;
-    lastClientPollAt = Date.now();
     const url = new URL(req.url, 'http://localhost');
     const after = url.searchParams.get('after') || '0';
     const list = [];
@@ -857,11 +1153,23 @@ export function apply(ctx) {
         maxKana: cfg.maxKana,
       });
 
+      const mode = deliverMode();
+      // 手动点小喇叭/调用 /speak：允许抢占其它 TUI 窗口的朗读
+      if (mode === 'tui' && segs.length) {
+        if (!presence.claimForPlayback({ takeover: true, countSkip: false, sessionId: found.sessionId })) {
+          return reply(res, 409, { ok: false, error: '无法抢占 TUI 扬声器（另一个窗口正在朗读或状态锁被占用）' });
+        }
+      }
+
       const out = [];
+      const batch = [];
       for (const seg of segs) {
         const item = pushSegment(found.sessionId, null, seg, { broadcast: false });
         // TUI 里没有浏览器来播，直接走 mpv —— 否则点了小喇叭什么也听不到
-        if (deliverMode() === 'tui') tuiPlayer.play(item.wav, { sessionId: found.sessionId, text: item.text });
+        if (mode === 'tui') {
+          tuiPlayer.play(item.wav, { sessionId: found.sessionId, text: item.text });
+          batch.push({ wav: item.wav, meta: { sessionId: found.sessionId, text: item.text } });
+        }
         out.push({
           id: item.id,
           index: item.index,
@@ -870,6 +1178,7 @@ export function apply(ctx) {
           url: P + '/audio?id=' + item.id,
         });
       }
+      if (mode === 'tui') rememberBatch(batch);
 
       say('手动朗读 [' + found.sessionId + '] ' + out.length + ' 段');
       reply(res, 200, { ok: true, segments: out });
@@ -1002,6 +1311,25 @@ export function apply(ctx) {
           return st.sdkRoot + ' ✗ ' + why + '（/yukkuri sdk <路径> 指定）';
         })(),
         '  段落: ' + order.length + ' 个在内存里',
+        (() => {
+          try {
+            const d = tuiUi.describe();
+            const v = presence.view();
+            let who = '无';
+            if (v.local && tuiPlayer.isPaused()) who = '本窗口（已暂停）';
+            else if (v.local) who = '本窗口';
+            else if (v.playing && v.owner) who = '另一个 TUI 窗口（pid ' + v.owner.pid + '）';
+            else if (v.playing) who = '另一个 TUI 窗口';
+            return [
+              '  TUI 停止键: ' + comboLabel(d.key) + (d.shortcuts ? (d.registered ? ' ✓' : ' ✗（未注册）') : '（无 TUI 快捷键服务）'),
+              '  TUI 交互: 状态栏 ' + (d.status ? '✓' : '✗') + ' · 快捷键 ' + (d.shortcuts ? '✓' : '✗') + ' · 提示 ' + (d.toast ? '✓' : '✗'),
+              '  当前朗读: ' + who + ' · 跨窗口跳过 ' + stats.skipped + ' 轮',
+              '  footer 点击: 在播暂停 / 暂停继续 / 空闲重播（可重播 ' + lastSegments.length + ' 段）',
+            ].join('\n');
+          } catch (err) {
+            return '  TUI 状态: 读取失败（' + (err && err.message) + '）';
+          }
+        })(),
         '  改设置: /yukkuri help',
       ].join('\n');
     }
@@ -1086,8 +1414,16 @@ export function apply(ctx) {
     }
 
     if (sub === 'stop') {
-      tuiPlayer.stop();
-      return '已停止（TUI 播放队列已清空）';
+      try {
+        const r = presence.stopAll();
+        const active = !!(r && (r.localStopped || (r.view && r.view.playing)));
+        return active
+          ? '已停止（本窗口队列已清空；其他 TUI 窗口约 1 秒内停）'
+          : '当前没有 TUI 窗口在朗读（仍已广播停止请求）';
+      } catch (err) {
+        tuiPlayer.stop();
+        return '已停止（TUI 播放队列已清空）';
+      }
     }
 
     if (sub === 'watch') {
@@ -1127,7 +1463,9 @@ export function apply(ctx) {
         '  watch [id|all|none|current]  监听哪些会话',
         '  sdk [路径|auto]     SDK 路径与自检（不响时先看这个）',
         '  say <文本>          立刻念一句',
-        '  stop                清空播放队列',
+        '  stop                停止所有 TUI 窗口的朗读（清空本窗口队列）',
+        '  key [组合]          看/改 TUI 停止快捷键（默认 alt+c）',
+        '  （TUI footer：在播点 ⏸ 暂停、暂停点 ⏵ 继续、空闲点 ⏵ 重播；' + comboLabel(cfg.tuiKey) + ' 或 /yukkuri stop 全局停）',
       ].join('\n');
     }
 
@@ -1197,12 +1535,28 @@ export function apply(ctx) {
       if (!Number.isInteger(n) || n < 5 || n > 500) return fail('要 5 到 500 的整数，收到: ' + arg);
       cfg.keepSegments = n;
       // 立刻按新上限裁一遍，不然要等到下一段才收
-      while (order.length > cfg.keepSegments) {
-        const old = order.shift();
-        segments.delete(old);
-      }
+      trimSegments();
       saveCfg(cfg);
       return '保留段数已设为 ' + n + '（当前 ' + order.length + ' 段）';
+    }
+
+    if (sub === 'key' || sub.startsWith('key ')) {
+      const arg = sub.slice(3).trim();
+      const d = tuiUi.describe();
+      if (!arg) {
+        return 'TUI 停止快捷键: ' + comboLabel(cfg.tuiKey) + ' (' + cfg.tuiKey + ')' +
+          '\n  注册状态: ' + (d.shortcuts ? (d.registered ? '已注册' : '未注册（可能被占用或与内置冲突）') : '未接入 TUI 快捷键服务') +
+          '\n  用法: /yukkuri key alt+c（必须带 ctrl 或 alt）';
+      }
+      const r = tuiUi.setKey(arg);
+      if (!r.ok) return fail('快捷键不可用: ' + r.error);
+      cfg.tuiKey = r.key;
+      saveCfg(cfg);
+      if (!d.shortcuts) {
+        return 'TUI 停止快捷键已保存: ' + comboLabel(cfg.tuiKey) +
+          '（TUI 重启后生效；若重启后仍不可用，请检查 TUI 版本是否支持快捷键服务）';
+      }
+      return 'TUI 停止快捷键已设为: ' + comboLabel(cfg.tuiKey);
     }
 
     if (sub.startsWith('say ')) {
@@ -1218,6 +1572,10 @@ export function apply(ctx) {
         const sec = seconds.toFixed(2) + 's';
         if (deliverMode() === 'tui') {
           // TUI：直接放出来听
+          if (!presence.claimForPlayback({ takeover: true, countSkip: false, text })) {
+            return fail('无法抢占 TUI 扬声器（另一个窗口正在朗读或状态锁被占用）');
+          }
+          rememberBatch([{ wav, meta: { text } }]);
           tuiPlayer.play(wav, { text });
           return '正在念（' + sec + '）';
         }
@@ -1272,24 +1630,6 @@ export function apply(ctx) {
     // 环境变量可以覆盖，方便调参与测试（默认走配置里的 1500ms）
     const intervalMs = Number(process.env.YUKKURI_INTERVAL_MS) || cfg.intervalMs;
 
-    // 上一份实例还在跑就把它停掉。
-    //
-    // 这是「一句话念五遍」的另一半根因：插件被重复 apply（热重载 / 重复注入）后，
-    // 旧实例的定时器不会自己停，于是进程里躺着 N 个 poller，每个都盯着同一批会话。
-    // claimTurn 已经保证「同一轮只合成一次」，但让旧的别再空转更干净 ——
-    // 而且 applies 这个计数会一直涨，用户能直接看出来。
-    const host = G.__yukkuriHost || (G.__yukkuriHost = { owner: null, stopPolling: null });
-    // 测试用：把这个打开就能让两份实例同时跑，用来验证「轮次幂等」本身
-    const keepOld = process.env.YUKKURI_KEEP_INSTANCES === '1';
-    if (!keepOld && typeof host.stopPolling === 'function') {
-      try {
-        host.stopPolling();
-        say('上一份实例还在跑，已停掉它的轮询');
-      } catch (err) {
-        say('停旧实例失败: ' + (err && err.message));
-      }
-    }
-
     const token = Symbol('yukkuri-host');
     poller.start(intervalMs);
     host.owner = token;
@@ -1301,6 +1641,7 @@ export function apply(ctx) {
       if (host.owner === token) {
         host.owner = null;
         host.stopPolling = null;
+        host.stopPlayback = null;
       }
     });
     say('轮询已启动（' + intervalMs + 'ms）');

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
 const os = require('node:os');
+const { EventEmitter } = require('node:events');
 const { wrap } = require('./result-text.cjs');
 
 // 测试用独立配置，绝不碰真实的那份
@@ -25,9 +26,9 @@ function fakeCtx() {
   const ctx = {
     eff: null,
     webServer: {
-      register({ kind, path, handler }) {
-        routes.set(path, handler);
-        return () => routes.delete(path);
+      register(route) {
+        routes.set(route.path, route);
+        return () => routes.delete(route.path);
       },
     },
     sessions: {
@@ -68,6 +69,10 @@ test('插件能加载并注册路由', async () => {
   // 写进去会让整个插件在 TUI 端拒绝加载
   assert.ok(!mod.inject.includes('webServer'), 'webServer 必须是可选依赖: ' + JSON.stringify(mod.inject));
   assert.ok(!mod.inject.includes('sessionTitle'), 'sessionTitle 也应是可选依赖');
+  // TUI 服务同样只能软注入：不是每个端/版本都有，写进 inject 会拒载整个插件
+  for (const svc of ['tuiStatus', 'tuiShortcuts', 'tuiToast']) {
+    assert.ok(!mod.inject.includes(svc), svc + ' 必须是可选依赖: ' + JSON.stringify(mod.inject));
+  }
 
   const { ctx, routes } = fakeCtx();
   mod.apply(ctx);
@@ -79,6 +84,21 @@ test('插件能加载并注册路由', async () => {
   assert.ok(paths.includes('/dsh-yukkuri/audio'));
   assert.ok(paths.includes('/dsh-yukkuri/pending'));
   assert.ok(paths.includes('/dsh-yukkuri/say'));
+});
+
+test('所有宿主路由都显式要求认证', async () => {
+  const mod = await loadPlugin();
+  const { ctx, routes } = fakeCtx();
+  mod.apply(ctx);
+
+  assert.ok(routes.size > 0, '应至少注册一条宿主路由');
+  for (const [routePath, route] of routes) {
+    assert.strictEqual(
+      route.auth,
+      'required',
+      routePath + ' 不能依赖默认值或匿名放行'
+    );
+  }
 });
 
 test('注册了 yukkuri 命令', async () => {
@@ -145,4 +165,60 @@ test('启动后轮询真的在跑（sessions.list 被反复调用）', async () 
   assert.ok(calls >= 2, '轮询应持续触发，实际调用 ' + calls + ' 次');
 
   delete process.env.YUKKURI_INTERVAL_MS;
+});
+
+test('/stats 与 /state 暴露 skipped 和 TUI 诊断', async () => {
+  const mod = await loadPlugin();
+  const { ctx, routes } = fakeCtx();
+  mod.apply(ctx);
+
+  const call = async (routePath) => {
+    const route = routes.get(routePath);
+    assert.ok(route, '应注册路由 ' + routePath);
+    let code = 0;
+    let body = '';
+    const res = { writeHead(c) { code = c; }, end(s) { body = s; } };
+    await route.handler({}, res);
+    assert.strictEqual(code, 200);
+    return JSON.parse(body);
+  };
+
+  const stats = await call('/dsh-yukkuri/stats');
+  assert.strictEqual(typeof stats.skipped, 'number', 'stats 应带 skipped');
+  assert.ok(stats.tui && stats.tui.ui, 'stats 应带 TUI 诊断: ' + JSON.stringify(stats.tui));
+  assert.strictEqual(typeof stats.tui.ui.status, 'boolean');
+  assert.strictEqual(stats.tui.key, 'alt+c');
+
+  const state = await call('/dsh-yukkuri/state');
+  assert.strictEqual(typeof state.diag.skipped, 'number', 'state.diag 应带 skipped');
+});
+
+test('POST /config 校验并保存 tuiKey', async () => {
+  const mod = await loadPlugin();
+  const { ctx, routes } = fakeCtx();
+  mod.apply(ctx);
+
+  const post = async (payload) => {
+    const route = routes.get('/dsh-yukkuri/config');
+    assert.ok(route, '应注册 /config');
+    let code = 0;
+    let body = '';
+    const req = new EventEmitter();
+    req.method = 'POST';
+    const res = { writeHead(c) { code = c; }, end(s) { body = s; } };
+    const done = route.handler(req, res);
+    req.emit('data', JSON.stringify(payload));
+    req.emit('end');
+    await done;
+    return { code, json: JSON.parse(body) };
+  };
+
+  const bad = await post({ tuiKey: 'y' });
+  assert.strictEqual(bad.code, 400, JSON.stringify(bad));
+  assert.strictEqual(bad.json.ok, false);
+  assert.ok(bad.json.error.includes('快捷键'), bad.json.error);
+
+  const good = await post({ tuiKey: 'alt+y' });
+  assert.strictEqual(good.code, 200, JSON.stringify(good));
+  assert.strictEqual(good.json.cfg.tuiKey, 'alt+y');
 });

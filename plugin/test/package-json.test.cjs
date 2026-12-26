@@ -61,3 +61,18 @@ test('package.json 能被 JSON.parse 解析，且带 DSH bundle 声明', () => {
     '两份清单的版本号要一致，否则开发期与发布包悄悄分叉'
   );
 });
+
+test('对外清单声明当前 DSH 支持范围', () => {
+  const root = readPkg(MANIFESTS[0]);
+  assert.strictEqual(
+    root.engines && root.engines.dsh,
+    '^0.3.0-rc.2',
+    '根包必须声明 engines.dsh；没有声明时 DSH 会把所有版本都当作可接受'
+  );
+});
+
+test('客户端开发测试依赖跟随 DSH 的 React 19 运行时', () => {
+  const dev = readPkg(MANIFESTS[1]).devDependencies || {};
+  assert.strictEqual(dev.react, '^19.3.1', '测试必须跑在 DSH 实际提供的 React 主版本上');
+  assert.strictEqual(dev['react-dom'], '^19.3.1', '测试用的 react-dom 必须与 react 同代');
+});

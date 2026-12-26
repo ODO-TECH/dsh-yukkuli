@@ -11,13 +11,15 @@
 **让DSH里的回复用油库里语音朗读出来(ᗜˬᗜ)**
 
 合成全部在本地完成：文本 → 假名 → 音素 → WAV。不调用任何在线 TTS，不依赖浏览器，
-音频不出机器。Web 端在你正在看的那个标签页出声，TUI 端交给 mpv。
+音频不出机器。**Web 端和 TUI 端都支持**：Web 端在你正在看的那个标签页出声，TUI 端交给 mpv，
+并附带 footer 播放控制、全局停止快捷键、多窗口只播一个的协调。
 
 - **六个声线**：灵梦 / 魔理沙 / 琪露诺 / 天子 / 帕秋莉 / 低音炮帕秋莉
 - **七种情绪**：平静、高兴、生气、难过、惊讶、害羞、困倦
 - **只念这一轮说完的话**：不念思考过程、不念工具输出、不念旧消息，同一段只念一遍
 - **长回答边合成边播**：按假名长度切段，不用等整段合成完
 - **中文也能念**：汉字先转假名，数字按中文读法（`123` → 一百二十三）
+- **TUI 端有播放控制**：footer 上直接点暂停/继续/重播，`Alt+C` 全局硬停，多个窗口同时开也不叠音
 
 试听样本在 [`output-chars/`](https://github.com/ODO-TECH/dsh-yukkuli/tree/main/output-chars)（6 个 wav，六个声线各一条）。
 
@@ -77,6 +79,15 @@ dsh plugin --profile web add github:ODO-TECH/dsh-yukkuli
 
 离线包自带装好的依赖（Windows x64，约 27 MB），目标机器不用联网。
 
+**Web 和 TUI 是两套 profile，要分别装。** TUI 端装到启动 TUI 时用的那个 profile 里
+（profile 名就是 `dsh --profile <名字>` 里的那个名字，常见是 `dsh-tui`）：
+
+```bash
+dsh plugin --profile dsh-tui add github:ODO-TECH/dsh-yukkuli
+```
+
+装完同样要**重启 DSH / TUI**。
+
 >其实最简单的就是把本仓库的链接直接丢给大肥鱼，然后一杯茶的功夫就装好了。（少女写代码中...）
 
 ### 3. 确认真的装进去了
@@ -87,6 +98,12 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 
 应当看到 `- id: yukkuri-tts` / `name: dsh-yukkuri-tts`。看不到就是没装进 profile，
 不是插件的问题。
+
+TUI 端也验一次（profile 名换成你自己的）：
+
+```bash
+dsh --profile dsh-tui --dump-config | grep -A1 yukkuri-tts
+```
 
 ---
 
@@ -110,6 +127,33 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 /yukkuri say 那句要念的话    试听
 ```
 
+### Web 端
+
+每条助手回复下面有一排小喇叭：**▶ 用油库里念这一条** / **⏸ 停止**。点 ▶ 会把那条消息合成为语音播出来，再点 ⏸ 停掉。
+同时开着好几个标签页时只有 leader 标签页出声，不会念两遍。
+
+### TUI 端
+
+TUI 端的音频交给 **mpv**（PATH 里要有 `mpv.exe`，或者设 `YUKKURI_MPV` 指向它；Windows 上别指到 `mpv.com` 那个杀不掉的包装器）。
+
+**footer 播放控制**：右下角 footer 常驻一个 `油库里` 字段。fullscreen 下可以鼠标点（inline 模式只能看不能点）：
+
+| 状态 | 显示 | 点一下 |
+|---|---|---|
+| 正在播 | `⏸ 油库里` | **暂停**（mpv 进程、队列、扬声器锁都保留） |
+| 已暂停 | `⏵ 油库里` | **从原处继续** |
+| 空闲（刚播完 / 刚被停） | `⏵ 油库里` | **重播上一批朗读**（还没播过就提示一下） |
+| 另一个窗口正在播 | `⏸ 油库里` | **把那个窗口停下来** |
+
+**全局硬停**：`Alt+C`（可换键）或者 `/yukkuri stop` —— 停掉**所有** TUI 窗口的朗读并清空队列。
+换键：`/yukkuri key ctrl+alt+k`（必须带 ctrl 或 alt，写完立即生效并保存到配置）。
+
+**多个 TUI 窗口同时开着**：同一时刻只允许一个窗口出声。别人正在播时，你这边的新一轮会直接跳过（不排队、不补播），
+`/yukkuri status` 里的 `skipped` 会记一次；`/yukkuri say` 属于手动抢占，会把对方停下自己念；
+你在另一个窗口发消息时，旧窗口最迟约 1 秒内停下，然后由你这边接着念。
+
+TUI 里 `/yukkuri on` 会顺便只听当前会话。
+
 ---
 
 ## 配置
@@ -124,7 +168,8 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
   "emotion": "neutral",
   "maxKana": 100,
   "intervalMs": 1500,
-  "keepSegments": 40
+  "keepSegments": 40,
+  "tuiKey": "alt+c"
 }
 ```
 
@@ -136,6 +181,7 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 | `maxKana` | 每段最长假名数（引擎上限 100） |
 | `intervalMs` | 轮询间隔（毫秒） |
 | `keepSegments` | 内存里最多保留多少段 |
+| `tuiKey` | TUI 停止快捷键（必须带 ctrl 或 alt；默认 `alt+c`） |
 
 ### 声线
 
@@ -162,7 +208,7 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 1. **`watch` 里有没有你的会话。** 默认一个都不听。
 2. **SDK 路径是不是含非 ASCII。** 见上面的警告；本机 SDK 不在默认位置时要设 `YUKKURI_SDK_ROOT`。
 3. **改完源码有没有重装 + 重启。** 从 tarball 装进 profile 的是快照拷贝，不重装不生效。
-4. **TUI 里没声音、Web 里正常** → PATH 里没有 `mpv`，或设 `YUKKURI_MPV` 指向它。
+4. **TUI 里没声音、Web 里正常** → PATH 里没有 mpv（Windows 用 `mpv.exe`，别指到 `mpv.com` 包装器），或设 `YUKKURI_MPV` 指向它。
 5. **`/yukkuri` 命令没反应** → 多半是插件根本没加载。查插件包根的 `package.json` 有没有
    UTF-8 BOM：DSH 用 `JSON.parse` 读它，带 BOM 会**静默跳过整个包**（日志里只有一句
    `dsh: skipping profile bundle …`）。用编辑器另存为 UTF-8 无 BOM。
@@ -178,6 +224,11 @@ dsh --profile web --dump-config | grep -A1 yukkuri-tts
 - **单次合成上限约 100 假名**，所以长回答按段切；中文转假名会膨胀约 2.3 倍，占更多段。
 - **缓存是纯内存**，进程重启就没了，上限 500 条。
 - 不做语音克隆、不做流式合成。
+- **TUI 端需要 mpv**；Web 端不需要。
+- **inline 模式的 footer 不能点**，只有 fullscreen 能用鼠标点。
+- **Web 与 TUI 各说各的**：Web 的浏览器音频不参与 TUI 的跨窗口协调，两个都开可能各响一份。
+- **只切走窗口、不发消息不会让旧窗口停下**（TUI 不暴露窗口焦点）。
+- **跨窗口被跳过的朗读不会补播**。
 
 ---
 

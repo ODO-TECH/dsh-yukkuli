@@ -5,6 +5,7 @@
 > 自动执行的硬规矩看 [`AGENTS.md`](AGENTS.md)，合成核心看 [`core/README.md`](core/README.md)。
 
 **版本**：插件 0.3.1 / core 1.1.0 　**快照时间**：2026-11-17 　**验证环境**：Windows 10 19041 / Node v24.13.0 / DSH 0.2.2-rc.1
+**最近兼容性核对（2026-12-23）**：Windows / Node v26.14.0 / DSH 0.3.0-rc.2（Web profile）。宿主插件行与两个客户端 slot 均为 active，SDK 自检及 Node 26 内存合成通过；根清单已声明 `engines.dsh: ^0.3.0-rc.2`。上面一行保留为历史快照。
 **许可**：MIT 　**发布形态**：**一个 npm 包** `dsh-yukkuri-tts`（core 随包分发，不单独发）；`github:` 通道装的是同一份仓库根清单
 **仓库**：https://github.com/ODO-TECH/dsh-yukkuli（仓库名与 npm 包名**不一致**：仓库叫 dsh-yukkuli，包叫 dsh-yukkuri-tts）
 
@@ -16,8 +17,9 @@
 
 | 项 | 实测结果 |
 |---|---|
-| 插件测试 | 24 个文件 / **119 例全通过**（逐文件直跑，`YUKKURI_MUTE=1`） |
+| 插件测试 | 28 个文件 / **193 例全通过**（逐文件直跑，`YUKKURI_MUTE=1`；2026-12-26 复测） |
 | core 测试 | 15 个文件 / **90 例全通过** |
+| TUI 播放控制 / 多窗口 | 使用 TUI 0.21.3 的 `tuiStatus` / `tuiShortcuts` / `tuiToast` 软注入：footer 常驻（在播 `⏸ 油库里` 点击暂停、暂停 `⏵ 油库里` 点击继续、空闲 `⏵ 油库里` 点击重播上一批、他窗口在播点击停它，全屏可点）；默认 `Alt+C` 与 `/yukkuri stop` 始终全局硬停；跨进程单扬声器（speaker/presence 状态文件 + 锁）防叠音。**2026-12-24 已在隔离测试 home 的真 TUI 里验过自动朗读、`/yukkuri say` 与快捷键停止（含 Windows `mpv.exe` 终止）**；2026-12-25 已把快照装进真实 `dsh-tui` profile，2026-12-26 真机确认 footer 可见 |
 | 真实合成 | `synthe('今天天气不错', {voice:'cirno'})` → **70368 字节 WAV**，SDK 正常 |
 | 端到端 | 会话结束一轮 → 合成 → `/pending` → 浏览器 `<audio>` 响，已通 |
 | 可移植性 | 源码内**零写死盘符路径**（有测试锁）；core 三层解析；SDK 默认 `~/yukkuri-sdk` |
@@ -25,6 +27,18 @@
 | 已知阻塞 | `npm test` 在受限环境不可用（§5.2）；`dsh plugin add` 在受限环境跑不了 pnpm（§8.5 坑 15）；**npm 决定不发**（2026-11-18，免 npm 三路已落地，见 §6）；git push 需内联系统代理 `127.0.0.1:7890`（git 不继承 WinINET） |
 
 一句话：**功能完整，工程化补上了「装得走」这一段。** 下一步的重点是发版流程与 CI，不是加功能。
+
+> **2026-12-23 补记**：新增 `plugin/lib/speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 三个运行文件（TUI 停止交互与跨窗口单扬声器，见 [`WORKLOG.md`](WORKLOG.md) 第二十七章）。`dist/` 尚未重打包：旧暂存仍是 35 文件；重跑 `node packaging/pack.cjs` 后 npm 通道应为 **38 文件**。
+
+> **2026-12-23 二次补记**：对入口与协调模块做低风险去重，并修复 `player-tui.cjs` 旧 mpv 异步 exit 误推进新一轮队列的代际竞态；新增 1 个回归用例，测试总数 **28 文件 / 183 例**。细节见 [`WORKLOG.md`](WORKLOG.md) 第二十八章。
+
+> **2026-12-24 清理**：删除了 `dist/` 下的旧暂存（`npm/` `github/` `offline/` `manifests/` `market/` `tarballs/` `zip/` `MANIFEST.txt`）、重复的 `sdk/` 副本、`_src/node_modules`、`工具/node_modules`、临时音频与 `.e2e-tmp` / `.npm-cache`；`dist/` 只保留 `git-push/`（本地 git 克隆）。需要分发产物时重跑 `node packaging/pack.cjs`。
+
+> **2026-12-24 实机验证补记**：隔离测试 home 的真 TUI 里发现停止快捷键后界面已停但 `mpv.exe` 继续播到结尾；根因是 Windows `spawn('mpv')` 命中 `mpv.com` 包装器，`kill()` 只杀包装器。`player-tui.cjs` 已改为 Windows 直接用 `mpv.exe`（显式 `.com` 也换同目录 `.exe`），新增 2 个回归用例；测试总数 **28 文件 / 185 例**，实机复验停止后 400ms 内 mpv 进程消失。细节见 `WORKLOG.md` 第二十九章。
+
+> **2026-12-25 部署补记**：已把修复后的 39 文件快照装进真实 `D:\Documents\.dsh\profiles\dsh-tui\node_modules\dsh-yukkuri-tts`，profile `package.json` 的依赖改为本地仓库、同步 `pnpm-lock.yaml`，并删除 `cordis.patch.yml` 里的 yukkuri `disabled: true` 块（旧文件备份在 `.yukkuri-backup-202612251515`）；`dsh --profile dsh-tui --dump-config` 已确认插件条目生效，重启 TUI 后加载。
+
+> **2026-12-25 键位调整**：TUI 停止快捷键默认由 `ctrl+alt+y` 改为 `alt+c`。占用核对：TUI 0.21.3 的 `SHORTCUT_ACTIONS` 默认键、`FIXED_RESERVED_COMBOS`、用户设置/effect-ledger 覆盖以及其他已装插件的 `tuiShortcuts` 注册均不含 `alt+c`；`/yukkuri key <组合>` 仍可改，配置里没有 `tuiKey` 时直接用新默认值。已同步更新真实 `dsh-tui` profile 快照。
 
 ---
 
@@ -43,7 +57,10 @@
 │   ├── lib/pipeline.cjs    文本 → extract → segment → synth
 │   ├── lib/poller.cjs      自带 setInterval 的轮询器
 │   ├── lib/player-tui.cjs  TUI：临时 WAV → spawn mpv（PATH 里找） → 播完删
-│   ├── test/               24 个 .test.cjs，119 例
+│   ├── lib/speaker.cjs     跨进程单扬声器状态（speaker/stop/activity/lock，与配置同目录）
+│   ├── lib/presence.cjs    本进程协调器：claim/心跳/失主即停/用户活动 origin
+│   ├── lib/tui-ui.cjs      TUI 停止交互：footer 字段 / 全局快捷键 / toast
+│   ├── test/               28 个 .test.cjs，193 例
 │   └── README.md           用法文档
 ├── core/                   ← 合成核心 yukkuri-core（CommonJS）
 │   ├── package.json        1.1.0，**private**：不单独发 npm，作用是声明 type=commonjs
@@ -61,13 +78,12 @@
 ├── 报告.md                 为什么不能用官网 API 的调研 —— 历史材料
 ├── 角色音色对照.md         早期 7 角色草案（含后来停用的蕾米莉亚等）—— 历史材料
 ├── 工具/                   早期原型（mapping.tsv + yukkuri-tts.cjs），**别动，历史留存**
-├── sdk/                    本机的 AquesTalk 副本（**不进交付包**，见 §7）
 ├── _src/                   上游参考资料（AquesPy、PDF 手册），**别动**
 └── zh-yukuuri-main/        社区项目参考实现，**别动**
 ```
 
 **能改的**：`plugin/`、`core/`、根目录四份 md。
-**别动的**：`工具/`、`_src/`、`zh-yukuuri-main/`、`sdk/`，以及根目录三份历史 md
+**别动的**：`工具/`、`_src/`、`zh-yukuuri-main/`，以及根目录三份历史 md
 （`PLAN-tts-plugin.md` / `报告.md` / `角色音色对照.md`）—— 都是历史/参考材料，改动只会增加噪音。
 
 ---
@@ -82,7 +98,7 @@ Error: Cannot find module 'react'            ← plugin/test（5 个文件要它
 [油库里] 整轮合成失败: Cannot find module 'pinyin-pro'   ← deliver-once.test（它会真跑一次合成）
 ```
 
-**装完就全绿**（已实测：解包 → 安装 → 插件 24 文件 / 119 例 + core 15 文件 / 90 例全通过，
+**装完就全绿**（已实测：解包 → 安装 → 插件与 core 全部通过，
 且真实合成出 70368 字节 WAV）。
 
 ```powershell
@@ -134,7 +150,7 @@ YUKKURI_SDK_ROOT=D:\Documents\yukkuri-sdk            →  成功，70368 字节 
 ```
 
 而这台机器的仓库路径 `D:\Users Data\Desktop\油库里语音` **就是含中文的** ——
-所以 `sdk/` 只能当参考副本，真正跑的是 `D:\Documents\yukkuri-sdk`。
+所以项目目录里的 SDK 副本不能用于合成（仓库里的 `sdk/` 已在 2026-12-24 删除），真正跑的是 `D:\Documents\yukkuri-sdk`。
 迁移到别的机器时，**把 SDK 放在一个纯英文路径下**，别放进项目目录。
 
 > 代码里的默认值已经是 `~/yukkuri-sdk` 了（不再写死某台机器的盘符）。
@@ -292,7 +308,7 @@ dsh: skipping profile bundle "dsh-yukkuri-tts": SyntaxError: Unexpected token '�
 `<profile>/node_modules/core/src`（**不存在**），于是**运行中实际全靠第三条硬编码撑着**。
 
 **现在**：新增 `plugin/lib/core-path.cjs` 做三层解析（env → 兄弟目录 → `require.resolve('yukkuri-core')`），
-第四层兜底换成**带候选清单的报错**；`DEFAULT_MPV = 'mpv'` 走 PATH；
+第四层兜底换成**带候选清单的报错**；`DEFAULT_MPV` 在 Windows 为 `mpv.exe`（避开 `mpv.com` 包装器）、其它平台为 `mpv`，都走 PATH；
 SDK 默认 `~/yukkuri-sdk`。`test/no-hardcoded-paths.test.cjs` 扫 `plugin/lib` 与 `core/src`
 锁住这件事（连注释一起扫）。
 
@@ -316,6 +332,7 @@ Error: spawn EPERM
 ### P1 — `package-lock.json` 版本漂移（**会自己好，但别手改**）
 
 `plugin/` 与 `core/` 两份**开发清单**的 lockfile 根节点版本号会滞后于 `package.json`（这次改到 0.3.0 / 1.1.0 之后又出现了）。它们都不进发布包。
+2026-12-23 实测：plugin lock 已随 React 19 开发依赖刷新到 `0.3.1`；core lock 仍是 `1.0.0` vs 包 `1.1.0`，留给下一次 `npm install`。
 
 **交接时实测：跑一次 `npm install` 它就完全自愈了。**
 
@@ -533,27 +550,9 @@ node packaging/pack.cjs --no-deps       # 离线树不带 node_modules（快速�
 `sdk/`、`_src/`、lockfile、`.lnk` / `.zip` / `.tgz`、临时 wav、任何 `_` 开头的路径
 混进暂存树就当场报错。zip / tgz 与 `npm publish` 都是独立步骤，要人拍板。
 
-**三个通道目录是暂存树**；tarball / zip 已按用户授权出好，仓库树也已 push（见下面 `git-push/`）：
+**2026-12-24 已清理旧暂存**；`dist/` 目前只剩 `git-push/dsh-yukkuli/`（本地 git 克隆，已与 `origin/main` 同步）。
+需要分发产物时重跑 `pack.cjs`，它只生成前三个通道目录；`tarballs/` / `zip/` / `git-push/` 是**人工步骤**：
 
-```
-dist/
-├── npm/
-│   └── dsh-yukkuri-tts/        35 文件 / 189 kB   ← npm pack 的输入（core 在里面）
-├── github/
-│   └── repo/                   93 文件 / 949 kB   ← 要 push 的干净仓库树
-├── offline/
-│   └── dsh-yukkuri-tts/       456 文件 / 27.1 MB  ← 运行树 + 预装 node_modules + 安装.md
-├── tarballs/
-│   └── dsh-yukkuri-tts-0.3.0.tgz       74.1 kB   ← 免 npm 分发 / v0.3.0 Release 资产（人工跑 npm pack 出）
-├── zip/
-│   └── dsh-yukkuri-tts-offline-0.3.0.zip  7.16 MB ← 离线分发（人工跑 bsdtar 出）
-├── git-push/
-│   └── dsh-yukkuli/            repo/ 的拷贝 + .git ← **已 push**：main @ 54f43cc + tag v0.3.0（停在 0ac3255）
-├── manifests/                 逐文件明细（每通道一份）
-└── MANIFEST.txt               汇总：位置 / 文件数 / 体积 / 装法
-```
-
-> `pack.cjs` 只生成前三个通道目录。`tarballs/` / `zip/` / `git-push/` 是**人工步骤**：
 > `npm pack --pack-destination` 出 tarball；zip 必须用 `/c/Windows/System32/tar.exe -caf`
 > （Git Bash 的 GNU tar 1.35 不会做 zip）；`git-push/` 是 `github/repo/` 的**拷贝**再 `git init` ——
 > 别在通道目录里放 `.git`，`pack.cjs` 重跑会把通道目录整个清掉。

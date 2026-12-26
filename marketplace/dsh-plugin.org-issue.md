@@ -29,8 +29,8 @@ dsh plugin --profile web add github:ODO-TECH/dsh-yukkuli
 
 ### 兼容与运行要求
 
-- DSH：0.2.x（在 0.2.2-rc.1 上验证）
-- Node.js ≥ 22
+- DSH：`^0.3.0-rc.2`（在 0.3.0-rc.2 的 Web profile 上验证）
+- Node.js：插件清单 ≥ 22；DSH 0.3.0-rc.2 自身要求 `^24.22.3 || >=26.13.1`（本次在 26.14.0 上验证）
 - 操作系统：目前只在 **Windows** 上验证（调用 AquesTalk 的 Windows DLL；TUI 端另需 `mpv`）
 - 额外依赖：**AquesTalk SDK 需用户自行取得**（AquesTalk10 / AqKanji2Koe 两个；AquesTalk1
   那三个声线由包内 `aquestalk.js` 的 v86 在本地模拟，不用另外下载），

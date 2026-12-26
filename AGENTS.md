@@ -19,7 +19,7 @@
 **对外发布的是仓库根那份 `package.json`**（`dsh-yukkuri-tts`），npm 与 `github:` 两条通道共用它。
 源码仓库里两边**必须相邻**（插件按 `lib/../../core/src` 找 core）；发布包里 core 也在包内，
 同样走这一层 —— 见下面的「core 怎么被找到」。
-AquesTalk SDK 的路径**不能含非 ASCII**。许可证是 MIT，见 `LICENSE`。
+AquesTalk SDK 的路径**不能含非 ASCII**。许可证是 MITNC-1.0（MIT + NO CLAUDE），见 `LICENSE`。
 
 ---
 
@@ -39,7 +39,7 @@ Error: spawn EPERM
 逐文件直跑：
 
 ```powershell
-# plugin —— 24 文件 / 119 例
+# plugin —— 28 文件 / 193 例
 cd plugin; Get-ChildItem test\*.test.cjs | ForEach-Object { node $_.FullName }; cd ..
 
 # core —— 15 文件 / 90 例
@@ -58,7 +58,7 @@ cd core; Get-ChildItem test\*.test.js | ForEach-Object { node $_.FullName }; cd 
 
 SDK 本机的真身在 **`D:\Documents\yukkuri-sdk`**（纯 ASCII）。默认的 `~/yukkuri-sdk` 原本不存在，
 2026-11-18 建了一个目录 junction 指过去（`C:\Users\ZJW\yukkuri-sdk` → 上面那个），默认值现在能用了；
-换台机器就重建同样的 junction，或设 `YUKKURI_SDK_ROOT`。仓库里的 `sdk/` 在中文路径下，只能当参考副本。
+换台机器就重建同样的 junction，或设 `YUKKURI_SDK_ROOT`。仓库里的 `sdk/` 副本已在 2026-12-24 删除（原路径含中文，不能用于合成）。
 不响时先跑 `/yukkuri sdk` 看自检（路径 + 来源 + 缺哪个 DLL）。
 
 ### 还有两个会静默失败的文件 API（2026-11-17 实测）
@@ -78,7 +78,7 @@ SDK 本机的真身在 **`D:\Documents\yukkuri-sdk`**（纯 ASCII）。默认的
 
 ## 提交前自检
 
-1. plugin 24 个文件逐个退出码 0
+1. plugin 28 个文件逐个退出码 0
 2. core 15 个文件逐个退出码 0
 3. `cd core; node demo.cjs` 能出 8 个 wav（需要 SDK 就位）
 4. 动过 `plugin/lib/client.js` 的话，`ui-style.test.cjs` 必须仍然全绿（它锁配色变量）
@@ -97,6 +97,8 @@ export const inject = ['sessions'];   // 只能是这个
 
 TUI 端没有 `webServer`。声明成硬依赖 → 插件在 TUI 里**整个拒绝加载**。
 要 webServer 就用 `ctx.inject(['webServer'], cb)` 软获取。
+TUI 服务（`tuiStatus` / `tuiShortcuts` / `tuiToast`）同理，也只走 `ctx.inject`；
+旧版 TUI 或 Web 端没有这些服务时插件必须安静降级。
 `host.test.cjs` 里有一条断言锁这个。
 
 ### 2. 别把幂等表 / 段表从 `globalThis` 挪走
@@ -122,7 +124,8 @@ globalThis.__yukkuriHost
 ### `.cjs` 不是笔误
 
 `plugin/package.json` 是 `"type": "module"`，所以 `.js` 一律按 ESM 解析。
-`watch.cjs` / `pipeline.cjs` / `poller.cjs` / `player-tui.cjs` 用 CommonJS 写（`require` 直读，
+`watch.cjs` / `pipeline.cjs` / `poller.cjs` / `player-tui.cjs` / `core-path.cjs` /
+`speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 用 CommonJS 写（`require` 直读，
 测试不需要转译）。**把它们改名成 `.js` 会直接报错。**
 
 ### `package.json` 不许有 BOM（会静默毁掉整个插件）
@@ -224,9 +227,10 @@ DSH 只接受这两个形状：
 |---|---|---|
 | `YUKKURI_CORE_PATH` | core 的 `src` 目录 | 指错会**当场报错**，不会静默回落 |
 | `YUKKURI_SDK_ROOT` | AquesTalk SDK 根目录 | **必须纯 ASCII 路径**；默认 `~/yukkuri-sdk` |
-| `YUKKURI_MPV` | mpv 可执行文件 | 仅 TUI 用；默认从 `PATH` 找 `mpv` |
+| `YUKKURI_MPV` | mpv 可执行文件 | 仅 TUI 用；默认从 `PATH` 找（Windows 用 `mpv.exe`，`mpv.com` 是杀不掉的包装器） |
 | `YUKKURI_CFG_PATH` | 配置文件完整路径 | 测试用 |
 | `YUKKURI_INTERVAL_MS` | 轮询间隔，默认 1500 | |
+| `YUKKURI_PRESENCE_POLL_MS` | TUI 跨窗口协调器轮询间隔，默认 1000 | 停播/接管延迟约等于它；测试用 |
 | `YUKKURI_KEEP_INSTANCES` | 设 `1` 时不停旧实例轮询 | **只为测幂等，平时别设** |
 | `YUKKURI_MUTE` | 设 `1` 时 TUI 播放器不真出声 | **跑测试前必须设** |
 | `YUKKURI_ENGINE` / `YUKKURI_ENDPOINT` | core 的引擎选择 | `local`（默认）/ `remote` |
@@ -251,12 +255,12 @@ DSH 只接受这两个形状：
    git 源市场索引（`market/index.json` + GitHub Pages）、Release 资产
    `v0.3.0/dsh-yukkuri-tts-0.3.0.tgz`（35 文件 / 74352 B，awesome 条目的 `tarball:` 指它）、
    awesome 收录 PR [#16451](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16451)。
-   `dist/tarballs/` 里的 tgz 留作离线 / 免 npm 安装用。`plugin/` 与 `core/` 那两份清单是
-   `private`，**任何时候都别发**。
+   免 npm 安装用的 tgz / 离线 zip 旧产物已随 2026-12-24 清理删除，需要时按 `HANDOFF.md` §9
+   重出。`plugin/` 与 `core/` 那两份清单是 `private`，**任何时候都别发**。
 4. ✅ **`repository` 字段** —— 三份 `package.json` 都已填（plugin / core 带 `directory`），
    根 README 的 `<这个仓库>` 占位也换成了真 URL。
-5. **`plugin/package-lock.json` 与 `core/package-lock.json`** —— 实测仍在漂移
-   （core lock `1.0.0` vs 包 `1.1.0`；plugin lock `0.2.0` vs 包 `0.3.0`）。
+5. **`core/package-lock.json` 仍漂移** —— core lock `1.0.0` vs 包 `1.1.0`；
+   plugin lock 已于 2026-12-23 随 React 19 开发依赖刷新到 `0.3.1`。
    **跑一次 `npm install` 会自愈**，别手改。暂存树里**刻意不带 lockfile**：
    带着漂移的 lock 会让 `npm ci` 直接失败。
 6. **打包已固化成脚本** —— `node packaging/pack.cjs` 按通道暂存极简产物到 `dist/`，
@@ -294,7 +298,7 @@ dsh plugin --profile web add "file:<仓库绝对路径>"
   `marketplace/README.md`、本文、`plugin/README.md` —— **别往根 README 堆**。
 - 改了测试数量、默认路径、环境变量，凡有这些数字的文档都要一起改（本文 / `HANDOFF.md` /
   `plugin/README.md` / `core/README.md`；根 README 刻意不带这些数）。
-  现在的数是：plugin 24 文件 / 119 例，core 15 文件 / 90 例。
+现在的数是：plugin 28 文件 / 193 例，core 15 文件 / 90 例。
 
 ## No Claude
 

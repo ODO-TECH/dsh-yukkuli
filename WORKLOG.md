@@ -968,3 +968,249 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
   （实测 200；未编码的中文 URL 在部分客户端会被截断）。
 - 设置页里的两个中文菜单项（「油库里」「自动朗读」）在英文版里写成 `「油库里」 (Yukkuri)` /
   `「自动朗读」 (auto-read)` —— 界面本身是中文的，译了反而找不到。
+
+## 二十七、TUI 停止交互 + 跨窗口单扬声器（2026-12-23，用户报三个问题）
+
+### 用户报的三个问题
+
+1. Web 端每条回复下面有可交互的 ▶ / ⏸ 小喇叭，TUI 端没有停止控件。
+2. 自动朗读开着时，切到另一个终端窗口后，旧窗口还在继续念。
+3. 同时开多个终端窗口，会一起念（叠音）。
+
+### 根因
+
+- **TUI 没有共享的「谁在播」状态**：`player-tui.cjs` 直接 spawn mpv，每个进程只知道自己；
+  多个 TUI 进程各自 claim 自己的「这一轮」，没有互斥，也没有全局停止信号。
+- **TUI 没有 Web 的回复操作栏**：`assistant-actions` 的 ▶/⏸ 是 Web 客户端插槽。
+  TUI 0.21.3 公开的交互面是 `tuiStatus` footer 字段、`tuiShortcuts` 全局快捷键、`tuiToast` 提示，
+  且都是**可选服务**（旧 TUI / Web 没有）。
+- **旧窗口收不到「用户已经在别处说话」的信号**：DSH 0.3.0 的 `user/message` 事件 data 是
+  `UserMessage` 本身（`source` / `content`），没有 `data.turn`；原 watcher 只处理带 `data.turn`
+  的 assistant / turn 事件，而且不在监听名单里的会话走快路径不读事件。
+- **TUI 没暴露终端焦点**（`terminal-focus-state` 在 bundle 内部，推事件需要扩展授权），
+  所以「只切窗口不发消息就停」这一条**明确不做**；能做的是「用户在另一个窗口发消息 → 旧窗口停」。
+
+### 方案 / 文件
+
+| 文件 | 改动 |
+|---|---|
+| `plugin/lib/speaker.cjs`（新） | 跨进程状态协议：`<prefix>.speaker.json` / `.stop.json` / `.activity.json` / `.lock/`，前缀取配置文件名，与配置同目录；`claim` 无主 / 过期 / 同 pid / 同实例可拿，活的异 pid 在播则失败；`takeover` 强制抢；`heartbeat` / `release` 仅 owner；`requestStop` 单调 `at`；`noteActivity` 同一 `sessionId:seq` 首写者 `origin=true`；文件损坏按无状态；只写协调字段，**不写对话文本或 WAV** |
+| `plugin/lib/presence.cjs`（新） | 本进程协调器：`claimForPlayback` / `tick` / 心跳 / 失主即停 / 空闲释放 / 新 stop 停本地 / `noteActivity` + `pending`（`pendingTtlMs` 120s）/ `consumePending` 一次即清 / `turnEnded` / `stopAll` / `view` / `dispose`；`tick` 可重入保护；`claimForPlayback` 后不立刻 tick（避免在 `play` 前把刚拿到的锁释放） |
+| `plugin/lib/player-tui.cjs` | 新增 `onState({playing, depth})`（去重）；`stop()` 清掉队列里所有待播 WAV 与目录；`dispose()` 也走这套清理；`mute` 语义保持（不落盘、不 spawn、不报告 playing） |
+| `plugin/lib/watch.cjs` | 新增可选 `onActivity` / `onTurnEnd`；处理 `turn/start`（记 `currentTurn`）与 `user/message`（取 `data.message || data`，只认 `source.kind === 'user'`）；这两类在 `data.turn` 闸门之前处理；传了 `onActivity` 时未监听会话也读新事件（只检测活动，不缓冲 assistant 文本、不 `onTurn`）；回调顺序 activity → turn → turnEnd；不传回调时保持旧快路径 |
+| `plugin/lib/tui-ui.cjs`（新） | TUI 交互：`normalizeTuiKey` / `comboLabel`；footer 字段 `yukkuri-tts`（`⏸ 油库里`，slot `right-tail`，fullscreen 可点）；全局快捷键（默认 `ctrl+alt+y`，必须带 ctrl/alt）；`tuiToast`；字段只在状态变化时写、更新先 dispose 旧字段；`setKey` 失败回滚；服务全走软注入，缺失安静降级 |
+| `plugin/lib/index.js` | 创建 speaker / presence / tuiUi；三个 TUI 服务 `ctx.inject` 软获取；watcher 接 `onActivity` / `onTurnEnd`；`onTurn` 在 `claimTurn` 后同步消费 pending，TUI 分支先 claim 再 `play`，失败跳过并计 `skipped`（不再重复 +1）；`/speak`、`/yukkuri say` 手动路径 `takeover` 抢占；`/yukkuri stop` 走 `presence.stopAll()` 广播；新增 `/yukkuri key`；`/config` 校验并保存 `tuiKey`；`/state`、`/stats` 加 `skipped` / `tui` 诊断；同进程热重载在 apply 开头先停旧 poller 与旧 TUI（释放 footer/快捷键/扬声器），再注册新实例；`host.stopPlayback` 幂等 teardown；`dispose` 清定时器、停 mpv、释放锁 |
+
+### 行为约定（宁漏不叠）
+
+- 一个 TUI 进程在一轮里要播放时先 `claim`；别的活窗口在播 → 这一轮直接跳过，计入
+  `stats.skipped`，**不排队补播**（同一轮的「播放一次」只在能拿到扬声器时成立）。
+- 正在播时按 `YUKKURI_PRESENCE_POLL_MS`（默认 1000ms）心跳；失去所有权（被 takeover / 文件损坏）
+  或收到新的全局 stop → 下一 tick（默认约 1 秒内）停本地；空闲但还持锁 → 下一 tick 释放。
+- 用户消息：每个收到该 `user/message` 的进程都会写 activity + stop；同一 `sessionId:seq`
+  只有第一个写 activity 的进程是 `origin`，它在对应轮次结束时可 `takeover`（一次）；
+  `turn/end`（含失败/取消）清掉未消费的 pending，避免下一轮误用。
+- `stop.json` 的 `at` 单调递增；进程启动时把当前 `at` 记为已见，旧 stop 不会在之后重新生效。
+- 已知限制：只切焦点不发消息不会停；inline 模式 footer 不可点击（用快捷键/命令）；
+  Web 的 `<audio>` 不参与协调（Web 与 TUI 可能各自出声）；某窗口延迟到别的窗口播完才处理同一轮时
+  仍可能补播一次；TUI profile 当前可能默认 `disabled: true`，要在 TUI 使用须先启用。
+
+### 验证
+
+- 新增/扩展测试：`speaker.test.cjs`（10）、`presence.test.cjs`（15）、`tui-ui.test.cjs`（15）、
+  `tui-presence.test.cjs`（6，插件级假 ctx + 真 core 静音，含热重载）；`watch.test.cjs` +8、
+  `player-tui.test.cjs` +4、`host.test.cjs` +2（`/stats`、`/config` tuiKey 与 inject 断言）。
+- **plugin 28 个文件 / 183 例全部通过**；**core 15 个文件 / 90 例全部通过**（逐文件直跑、每个退出码 0、`YUKKURI_MUTE=1`）。
+  `no-hardcoded-paths` / `ui-style` / `package-json` 均绿；未改 `client.js`，Web 行为不变。
+- `player-tui.test.cjs` 的 14 例覆盖 onState 顺序、stop/dispose 清理全部临时 WAV 与目录、旧进程异步 exit 不污染新一轮队列；
+  `tui-presence.test.cjs` 覆盖另一个窗口在播时跳过、用户活动 origin 抢占、footer 显示与点击/快捷键、
+  `/yukkuri stop|status|key|say`、热重载不重复注册。
+- **未实际启动 TUI 真机验收**：本机 `dsh-tui` profile 的 `cordis.patch.yml` 仍是 `disabled: true`，
+  且运行中的 DSH 需要重装快照 + 重启才会加载新代码。手测清单见下。
+
+### 真机手测清单（下次启动 TUI 时按顺序做）
+
+1. 单 TUI 窗口：回复播报时 footer 出现 `⏸ 油库里`；全屏点击、`Ctrl+Alt+Y`、`/yukkuri stop` 都能停。
+2. inline 模式：没有鼠标点击，快捷键和 `/yukkuri stop` 有效。
+3. 两 TUI 窗口：A 在播时 B 的 footer 也显示正在播（点击/快捷键停的是全局）；同一轮同时到达只有一个播，另一个 `skipped` 增加。
+4. A 在播时切到 B 发消息：A 约 1–2 秒内停；B 的新回复只播一次；仅切焦点不操作不会停（已知限制）。
+5. 关闭 / 热重载 TUI 不留 mpv 与临时 WAV；关闭后 6 秒内可被别的窗口接管。
+6. Web：回复下 ▶/⏸ 正常、设置页正常；Web 与 TUI 同时可能各自出声（非目标）。
+
+### 部署 / 收尾
+
+- profile 里是**快照拷贝**：改完源码要重新装再重启：
+  `dsh plugin --profile dsh-tui add "file:D:/My Work/软件/油库里语音"`（Web 同理换 `--profile web`）。
+- 先删掉 `dsh-tui` profile `cordis.patch.yml` 里的 `- id: yukkuri-tts` / `disabled: true`（或改成 `false`）。
+- 配置仍是 `D:\Documents\.dsh\yukkuri-tts.json`（本机 `DSH_HOME` 不是 `~/.dsh`）；
+  自动朗读需 `enabled:true` 且 `watch` 含测试会话，或在 TUI 里 `/yukkuri on`；确认 `mpv` 在 PATH 或设 `YUKKURI_MPV`。
+- 未改版本号（根与 plugin 仍是 0.3.1）；未重跑 `packaging/pack.cjs`：
+  `dist/` 里还是旧的 35 文件暂存包，新增 3 个 `lib` 模块后**下次重新打包应为 38 文件**。
+
+## 二十八、TUI 代码精简 + player-tui 异步 exit 竞态修复（2026-12-23）
+
+用户要求「列修改计划，同时尝试精简代码」，随后要求「按照计划进行开发」。本轮只做低风险去重与上一轮已标注的遗留 bug，不改公开行为。
+
+### 精简（不改接口与行为）
+
+| 文件 | 改动 |
+|---|---|
+| `plugin/lib/index.js` | 统一 `softInject` 软注入；抽 `resolveCore()` / `defaultWavSeconds` / `trimSegments()`；删除未读取的 `routesMounted`、`lastClientPollAt` 与重复的 `host.stopPlayback` 赋值 |
+| `plugin/lib/speaker.cjs` | 抽 `stopAtOf()` 统一 stop 时间戳解析；`noteActivity` 的锁失败分支复用同一写入闭包（保留锁外尽力写） |
+| `plugin/lib/presence.cjs` | 去掉收到 stop 后一次冗余的 `release()` + `read()`，交给后续所有权分支统一释放 |
+| `plugin/lib/player-tui.cjs` | 抽 `currentDepth()`；`queue.splice(0, queue.length)` → `queue.splice(0)` |
+| `plugin/lib/watch.cjs` | `currentTurn` 已初始化为 `null`，删掉无效的 `undefined` 分支 |
+
+未动：跨进程 mkdir 锁、claim/pending/origin/takeover 时序、`export const inject = ['sessions']`、`globalThis` 幂等状态、TUI 服务软注入、`playedIds`、`/speak` 与 `/yukkuri say` 分支。
+
+### 竞态修复（上一轮审查发现，单独处理）
+
+`player-tui.cjs` 的 `done` 原先只按 `proc === child` 决定清空 `proc`，却无论是否为当前进程都调用 `next()`。旧 mpv 的 `exit` 若晚于 `stop()`/新一轮 `play()` 到达，会把新一轮排队的段再 spawn 一次（两个 mpv 同时响、`proc`/`current` 错位）。
+
+修复：`done` 先清理自己的临时文件，再 `if (proc !== child) return;`，只有当前进程才能 `proc = null` 并推进 `next()`。
+
+新增 `player-tui.test.cjs` 用例「旧进程异步 exit 不会提前消费新一轮队列或额外 spawn」：使用不自动触发 exit 的假 spawn，验证 `stop → play → play → 旧 exit → 当前 exit` 的队列与启动次数。
+
+### 验证
+
+- **plugin 28 个文件 / 183 例全部通过**；**core 15 个文件 / 90 例全部通过**（逐文件直跑、`YUKKURI_MUTE=1`，`player-tui.test.cjs` 自行关闭静音）。
+- 受影响测试单独通过：`player-tui` 14、`speaker` 10、`presence` 15、`watch` 18、`host` 9、`tui-presence` 6、`tui-ui` 15、`sdk-config` 8、`command-invocation` 9 等。
+- 文档计数同步为 28 文件 / 183 例（`AGENTS.md` / `HANDOFF.md` / `plugin/README.md` / 本章）。
+- 未重装 profile、未重启 DSH、未真机手测 TUI、未重跑 `packaging/pack.cjs`（`dist/` 仍为旧 35 文件，下次打包应为 38 文件）。
+
+## 二十九、TUI 实机验证 + Windows 停止后 mpv 遗留修复（2026-12-24）
+
+用户要求「把之前修改的代码装到 TUI 里实机验证」。真实 `D:\Documents\.dsh\profiles\dsh-tui` 受沙箱限制未能写入（等用户批准），因此用 workspace 内隔离测试 home（`.tui-verify/run/home`，验证后已随临时目录清理）+ 隐藏控制台驱动真 TUI 0.21.3 完成实机验证。
+
+### 实机验证结果（隔离测试 profile）
+
+- `/yukkuri sdk D:/Documents/yukkuri-sdk` 设置成功；`/yukkuri on` 开启；status 显示 `出声方式 auto（现在走 tui）`、SDK ✓、TUI 停止键 Ctrl+Alt+Y ✓、TUI 交互状态栏/快捷键/提示 ✓。
+- 发送聊天消息收到模型回复后约 3.5s 出现 mpv 并生成临时 WAV，确认自动朗读链路。
+- `/yukkuri say ...` 播放时 footer 出现 `⏸ 油库里`，结束后消失；写入 win32-input-mode 序列模拟 Ctrl+Alt+Y 成功触发停止，toast `已停止油库里朗读`、speaker.json 释放、临时目录清空。
+- 发现并复现：停止后界面已停，但真正播放的 `D:\Software\Tools\MPV Player\mpv.exe` 继续播到自然结束。
+
+### 根因
+
+- `where mpv` 先命中 `mpv.com`（控制台包装器）再是 `mpv.exe`。Node `spawn('mpv')` 启动的是 `mpv.com`，它再启动 `mpv.exe`；`player-tui.cjs` 的 `child.kill()` 只杀掉 `mpv.com` 包装器，`mpv.exe` 变孤儿。
+- 复现：`spawn('mpv', ['--no-video','--really-quiet','--no-terminal','--ao=null',...])`，child pid 是包装器，`Get-Process mpv` 是另一个 pid。
+
+### 修复
+
+- `plugin/lib/player-tui.cjs`：新增 `preferMpvExeOnWindows(p)`：win32 下裸 `mpv` → `mpv.exe`；显式 `.com` 且同目录 `.exe` 存在 → 换 `.exe`。`DEFAULT_MPV` 在 win32 为 `mpv.exe`、其它平台为 `mpv`；`createTuiPlayer` 对 `opts.mpvPath || process.env.YUKKURI_MPV || DEFAULT_MPV` 套用该函数。
+- `plugin/test/player-tui.test.cjs`：新增 2 例（Windows 默认 `mpv.exe`；显式 `mpv.com` 换同目录 `mpv.exe`），plugin 测试 183 → **185 例**。
+- 未改公开接口、队列/停止流程。
+
+### 验证
+
+- **plugin 28 个文件 / 185 例全部通过**（逐文件直跑、每文件退出码 0、`YUKKURI_MUTE=1`）；`player-tui.test.cjs` 16 例、`no-hardcoded-paths.test.cjs` 3 例全过。
+- 修复后的快照拷回隔离测试 profile 并重启 TUI，重新 `/yukkuri say`（约 60s 文本）：`Get-Process mpv` 为 `D:\Software\Tools\MPV Player\mpv.exe`（pid 21304），发送 Ctrl+Alt+Y 后 400ms 内 mpv 进程消失，2 秒后复查无遗留；speaker.json 释放、stop.json 记录该实例、临时目录清空、toast `已停止油库里朗读`。
+- 文档计数同步为 28 文件 / 185 例（`AGENTS.md` / `HANDOFF.md` / `plugin/README.md` / 本章）。
+- **真实 dsh-tui profile 尚未重装**（写入被沙箱拒绝、需用户批准；原 TUI 进程 8168 未动）；重装后仍需重启真实 TUI 再走一遍停止键。
+- 2026-12-25 权限打开后已把修复后的 39 文件快照部署到真实 `D:\Documents\.dsh\profiles\dsh-tui\node_modules\dsh-yukkuri-tts`，profile `package.json` 依赖改为 `file:D:/My Work/软件/油库里语音`、同步 `pnpm-lock.yaml`、删除 `cordis.patch.yml` 的 yukkuri `disabled: true` 块；旧文件备份在 `.yukkuri-backup-202612251515`。`dsh --profile dsh-tui --dump-config` 显示 `# == dsh-yukkuri-tts` 单条目已启用；待用户重启 TUI 后走一遍停止键复验。
+- 未改版本号、未重跑 `packaging/pack.cjs`。
+
+## 三十、TUI 停止快捷键默认改为 alt+c（2026-12-25）
+
+用户反馈 `Ctrl+Alt+Y` 太难按，要求改成 `Alt+C`，并要求先检查占用、未占用再用。
+
+### 占用核对
+
+- `@deepseek-harness-tui/dsh-tui` 0.21.3 的 `lib/types/utils/keymap.js`：`SHORTCUT_ACTIONS` 默认键（`ctrl+v`/`alt+v`、`ctrl+r`、`ctrl+g`、`ctrl+o`、`ctrl+t`、`ctrl+a`、`ctrl+p`、`alt+r`、`ctrl+e`、`ctrl+l`、`ctrl+q`、`ctrl+k`、`alt+up`、`alt+down`、`ctrl+shift+e`、`alt+s`、`ctrl+z`、`ctrl+b`、`alt+z`）不含 `alt+c`；`FIXED_RESERVED_COMBOS` 也不含 `alt+c`。直接调用 `reservedActionCombos()` / `isFixedReserved('alt+c')` 均返回 false。
+- 用户 `C:\Users\ZJW\.dsh-tui\settings.json` 无快捷键覆盖；`D:\Documents\.dsh\profiles\dsh-tui\cordis.patch.yml` 无 Shortcuts/keymap 覆盖；已装插件中除 yukkuri 外没有其他 `tuiShortcuts` / `shortcuts.register` 注册。结论：`alt+c` 空闲。
+
+### 改动
+
+- `plugin/lib/index.js`：`DEFAULTS.tuiKey`、帮助文本、`/yukkuri key` 用法示例改为 `alt+c`。
+- `plugin/lib/tui-ui.cjs`：`DEFAULT_TUI_KEY` 及错误提示示例改为 `alt+c`。
+- 测试：`tui-ui.test.cjs` 默认键断言、`tui-presence.test.cjs`（去掉显式 `tuiKey`，验证默认 `alt+c`）、`host.test.cjs` `/stats` 默认键断言同步为 `alt+c`。
+- 文档：根 `README.md`、`README.en.md`、`plugin/README.md`、`HANDOFF.md` 当前默认键改为 `Alt+C`（历史章节保留旧记录）；真实配置 `D:\Documents\.dsh\yukkuri-tts.json` 当前无 `tuiKey`，会自动采用新默认 `alt+c`。
+- 2026-12-25 重新同步真实 `dsh-tui` profile 的 39 文件快照（代码 + 文档）。
+
+### 验证
+
+- **plugin 28 个文件 / 185 例全部通过**（逐文件直跑、每文件退出码 0、`YUKKURI_MUTE=1`）。
+- `dsh --profile dsh-tui --dump-config` 仍只有一条启用的 `dsh-yukkuri-tts` 配置；快照 `plugin/lib/index.js` / `tui-ui.cjs` 已包含 `alt+c` 默认值和 `preferMpvExeOnWindows` 修复。
+- 未改版本号、未重跑 `packaging/pack.cjs`。
+
+## 三十一、TUI footer「⏸ 油库里」不显示的根因修复（2026-12-26）
+
+用户真机反馈：快捷键 `Alt+C` 停止、`/yukkuri stop`、自动朗读、跨窗口停播均正常，但 footer 一直没出现 `⏸ 油库里`；`/yukkuri status` 显示 `状态栏 ✓`（该项只看服务非空）。
+
+### 根因
+- TUI 0.21.3 的 `ctx.inject` 等价于 `this.plugin({inject, apply: cb})`（Cordis `lib/index.js`），回调拿到的是**子 fiber 的 context**；`scope.tuiStatus` 代理上的 `ctx` 属性也是这个子 fiber ctx。
+- 插件用 `ctx.inject` 存下的 `scope.tuiStatus` 调 `setField`，而 `presence` 监控 `setInterval` 在**外层插件 apply** 上下文里创建，回调携带外层 fiber 的 `AsyncLocalStorage` activation token（`host-access.js` 的 `runActivation` 包装 `_runner.execute`）。
+- `TuiStatusRuntime.setField` → `requirePluginCaller` → `assertLiveContext` 比对 `tokenIsCurrent`（要求 `token.fiber === caller` 对应 fiber）：外层 token 对不上子 fiber，直接判 `stale activation`，打 warn `dsh-tui: tuiStatus.setField requires a live non-root plugin activation` 后**静默返回 noop 且不写 store**；即便过了第一关，`bindCallerEffect` 失败还会回滚刚写入的字段。
+- 快捷键之所以正常：它在外层 `apply`/`softInject` 同步链里注册，调用栈 token 一致。
+
+### 复现与修法验证（真实 Cordis + 真实 `TuiStatusRuntime`）
+- 复现：外层 `apply` 的 `setTimeout` 里用 `scope.tuiStatus` 调 `setField` → store 快照 `[]`，warn 与线上完全一致。
+- 改用 `ctx.get('tuiStatus', false)`（`ReflectService.get` 返回 `getTraceable(this.ctx, ...)`，绑定外层插件 ctx）并保证监控定时器在外层 apply 链创建 → store 快照出现字段、0 warn，`dispose()` 后字段正常清除。
+
+### 改动
+- `plugin/lib/index.js`：`attachTuiService` 回调只负责 `setter(ownTuiService(name, service))`；新增 `ownTuiService` 优先用 `ctx.get(name, false)`（绑定本插件 ctx），无 `ctx.get` 的 fake ctx 回落 `scope` 服务。
+- 监控启动从 `ctx.inject` 回调里移出：外层 `apply` 建 unref 的 0ms `setTimeout`（继承外层 token），确认见过 TUI 服务后再 `presence.startMonitor()` + `tick()`；无 TUI 服务的 Web 端不白跑监控。
+- 新增回归 `tui-presence.test.cjs`：模拟 `ctx.get` 返回外层代理、`ctx.inject` scope 给子 fiber 代理，断言 footer 写到前者、监控定时器不在 `ctx.inject` 回调里创建（plugin 185 → **186 例**）。
+
+### 验证与部署
+- **plugin 28 文件 / 186 例全部通过**（逐文件直跑、退出码全 0、`YUKKURI_MUTE=1`）。
+- 用真 `TuiStatusRuntime` + 真 Cordis 加载仓库 `plugin/lib/index.js` 端到端验证：模拟另一窗口抢扬声器后 `getFieldSnapshot()` 含 `{ key: 'yukkuri-tts', text: '⏸ 油库里' }`，状态相关 warn 为 `[]`。
+- 已同步 `plugin/lib/index.js` 到 `dsh-tui` profile 快照；运行中的 TUI 进程仍是旧模块闭包，需用户重启 TUI 后实测确认 footer。
+- 未改版本号、未重跑 `packaging/pack.cjs`。
+
+## 三十二、TUI footer 常驻 + 鼠标暂停/继续/重播（保留 Alt+C 全局停止）（2026-12-26）
+
+用户确认 footer 能显示后提出（m00906）：「空闲时也要能显示，能通过鼠标点击进行交互，可以暂停和重新播放，这样就把体验和 web 端对齐，同时保留 alt+c 的快捷键」。
+
+### 交互状态机
+- 本窗口在播：`⏸ 油库里`，点击 `tuiPlayer.pause()`（mpv `--input-ipc-server` 发 `set_property pause true`）。
+- 本窗口暂停：`▶ 油库里`，点击 `tuiPlayer.resume()`（发 `pause false`；若扬声器锁不在自己手里先 takeover claim，失败 toast 不播）。
+- 另一窗口在播：`⏸ 油库里`，点击 `presence.stopAll()` 停对方。
+- 空闲（含播完、被停后）：常驻 `▶ 油库里`，点击重播内存里缓存的最近一批 `{wav, meta}`（`lastSegments`，最多 32 段，来自自动轮次 / `/speak` / `/yukkuri say`），重播前 `claimForPlayback({takeover:true, countSkip:false})` 并 `tuiPlayer.stop()` 清残留；无历史时 toast「还没有可重播的朗读」。
+- `Alt+C` 快捷键与 `/yukkuri stop` 不变，始终全局硬停并清暂停态。
+
+### 实现要点
+- `player-tui.cjs`：spawn 参数加 `--input-ipc-server=<pipe>`（放在 WAV 路径前，参数末位仍是文件路径）；新增 `defaultIpcSend`（`net.createConnection` 发 JSON 行、600ms 超时兜底 resolve(false)、绝不 reject）、`isPaused()` / `pause()` / `resume()`。`paused` 参与 `onState` 去重 key，但 `onState` 参数仍只有 `{playing, depth}`。`isPlaying()` 暂停时仍为 true，保持扬声器锁心跳与队列所有权。`stopPlayback` 复位 `paused`；暂停中收到新 `play()` 自动解除 mpv 暂停，避免新段卡在暂停进程后面。
+- `presence.cjs`：`computeView` 加 `paused`（对无 `isPaused` 的假 player 安全回落 false）。
+- `tui-ui.cjs`：footer 空闲也写 `setField`（常驻）；`onToggle(view)` 处理鼠标点击，未传 `onToggle` 时回落 `onStop`。展示四态：空闲 / 本窗口在播 / 本窗口暂停 / 另一窗口在播，状态没变不重写。
+
+### 验证与部署
+- 单测更新：`player-tui.test.cjs` 13→17、`tui-presence.test.cjs` 7→8、`tui-ui.test.cjs` 15 例更新常驻断言。
+- **plugin 28 文件 / 191 例全通过**（逐文件直跑、退出码全 0、`YUKKURI_MUTE=1`）；**core 15 文件 / 90 例全通过**。两份 `package.json` 无 BOM、版本仍 0.3.1。
+- 真 mpv（`mpv.exe`，默认 `defaultIpcSend` 走真 Windows 命名管道，`--ao=null` 静音）验证：2.5s WAV 播 0.4s 后 `pause()`，再等 3s 进程仍存活且 `isPaused=true`（未提前播完）；`resume()` 后约 2255ms 正常播完退出；暂停中 `stop()` 立即终止进程并复位 `isPaused=false`。
+- 已同步 `player-tui.cjs` / `presence.cjs` / `tui-ui.cjs` / `index.js` 到 `dsh-tui` profile 快照（MD5 一致）；运行中的 TUI 需重启加载新代码。未改版本号、未重打包。
+
+## 三十三、修复重启后空闲 footer 不显示与快捷键未注册（2026-12-26，用户 m01027）
+
+用户重启 TUI（PID 13988）后反馈：「刚刚已经重启了tui，但在当前界面里没看到图标」。
+
+### 根因（与三十一章同一根因的另一半）
+- 三十一章已把服务代理由 `ctx.inject` 子 fiber 的 `scope.tuiStatus` 改成 `ctx.get(name, false)` 绑定外层插件 ctx，但 `attachTuiService` 仍在 **`ctx.inject` 回调体内**同步调用 `tuiUi.setStatus()` / `setShortcuts()`。
+- `ctx.inject` 回调由子 fiber 的 runner 执行，AsyncLocalStorage 的 activation token 属于子 fiber；而 `ctx.get` 返回的代理绑定外层 fiber。真实 TUI 的 `setField` / `tuiShortcuts.register` 里的 `assertLiveContext` 检查 `token.fiber === serviceFiber`，不等即判 `stale activation`：
+  - `setField` warn 后返回 noop 且不写 store；`tui-ui.cjs` 的 `refresh()` 已提前把 `lastSig` 设为当前 idle 签名，之后外层监控 tick（合法外层 token）因 `sig === lastSig` 跳过，空闲字段永远写不进去（只有播放等状态改变时才短暂写入，随后又被跳过/清掉）。
+  - `shortcuts.register` 同样被拒（Alt+C 实际未注册）；`list()` 抛错被 `verifyShortcut` catch 成 `null`，导致 `/yukkuri status` 误报「快捷键 ✓」。
+
+### 修复
+- `plugin/lib/index.js`：`attachTuiService` 在 `softInject`（`ctx.inject`）回调里**只记录 `tuiServices[name] = ownTuiService(...)` 并把服务名加入 `dirtyTui`**，绝不调用服务方法。
+- 新增 `flushTuiServices()`：在外层 token 上下文统一执行 `tuiUi.setStatus / setShortcuts / setToast` 并清除脏标记。触发点：
+  - 外层 `apply` 创建的 0ms `setTimeout` 与 500ms `setInterval`（继承外层 apply 的 activation token；服务接齐后清 interval，120 次兜底自停，服务晚挂载也能接上）；
+  - `presence` 的 `onView`（每次外层监控 `tick()` 先 `flushTuiServices()` 再 `tuiUi.refresh(view)`），覆盖服务晚于监控启动才注入的场景。
+- `teardownTui` 清理上述两个定时器并置空引用（热重载/关闭不留孤儿定时器）。
+- `plugin/lib/tui-ui.cjs`：`refresh` 改为 `sig === lastSig && fieldDispose` 才跳过（写失败 `fieldDispose` 为空时下次 tick 自动重试）；`setStatus` 在服务引用变化时先 dispose 旧 `fieldDispose`、清空并重置 `lastSig`。
+
+### 测试与部署
+- `tui-presence.test.cjs` 新增 2 例用 `AsyncLocalStorage` 真实模拟 TUI 的 token 校验（子 token 调 `setField`/`register` 返回 noop 拒收、`list` 抛错）：空闲状态 footer 与快捷键正常接入且 `staleCalls` 为空；TUI 服务延迟挂载也能在外层 token 接上。
+- **plugin 28 文件 / 193 例全通过**（逐文件直跑、退出码全 0、`YUKKURI_MUTE=1`）；两份 `package.json` 无 BOM、版本仍 0.3.1。
+- 真 Cordis `Context` + 真 `TuiStatusRuntime` / `TuiShortcutRuntime`（带真实 `runActivation` ALS token）端到端验证：空闲时 `store.getFieldSnapshot()` 立即含 `{key:'yukkuri-tts', text:'▶ 油库里'}`，`list()` 含 `alt+c`，warn 为 `[]`。
+- 已同步 `index.js` / `tui-ui.cjs` 到 `dsh-tui` profile 快照（MD5 校验）；用户需重启 TUI 加载新代码。未改版本号、未重打包。
+- 追加（同日，用户 m01272 要求播放/暂停图标画风统一）：`FIELD_PLAY_TEXT` 由 `'▶ 油库里'` 改为 `'⏵ 油库里'`（`⏵` U+23F5 与 `⏸` U+23F8 同属 Unicode 媒体控制符号家族、单色文本字形），测试断言与根/plugin README、README.en、HANDOFF、命令 help 同步更新。
+
+## 三十四、根 README 中英双语补齐 TUI 支持与使用说明（2026-12-26，用户 m01298）
+
+- 需求：把「支持 TUI」和 TUI 端完整用法写进工作区根 `README.md` 与 `README.en.md`（此前只有一段两行的 TUI 播放控制说明）。
+- 改动（两份 README 结构一一对应）：
+  - 开头介绍点明 **Web 与 TUI 都支持**，并新增一条特性（footer 播放控制 / 全局停止 / 多窗口不叠音）。
+  - 「安装」补 TUI profile 的安装命令 `dsh plugin --profile dsh-tui add github:ODO-TECH/dsh-yukkuli`（Web 与 TUI 是两套 profile，要分别装）与 TUI profile 的 `--dump-config` 验证命令。
+  - 「用起来」拆成 **Web 端**（回复下小喇叭 ▶/⏸、leader 标签页唯一出声）与 **TUI 端**（mpv 前置与 `YUKKURI_MPV`、footer 三态表格、fullscreen 才可点、`Alt+C` 与 `/yukkuri stop` 全局硬停、`/yukkuri key` 换键、多窗口单扬声器/跳过/`skipped`/手动抢占/`say` 抢占/发消息约 1s 内接管）。
+  - 「已知限制」补 TUI 专属条目：需要 mpv、inline 模式 footer 不可点、Web 与 TUI 不互相协调、只切窗口不发消息不停、跨窗口跳过的朗读不补播。
+- 未改代码，未改版本号；文档里不出现任何写死盘符路径。
+
