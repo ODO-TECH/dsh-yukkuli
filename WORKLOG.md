@@ -1213,4 +1213,28 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
   - 「用起来」拆成 **Web 端**（回复下小喇叭 ▶/⏸、leader 标签页唯一出声）与 **TUI 端**（mpv 前置与 `YUKKURI_MPV`、footer 三态表格、fullscreen 才可点、`Alt+C` 与 `/yukkuri stop` 全局硬停、`/yukkuri key` 换键、多窗口单扬声器/跳过/`skipped`/手动抢占/`say` 抢占/发消息约 1s 内接管）。
   - 「已知限制」补 TUI 专属条目：需要 mpv、inline 模式 footer 不可点、Web 与 TUI 不互相协调、只切窗口不发消息不停、跨窗口跳过的朗读不补播。
 - 未改代码，未改版本号；文档里不出现任何写死盘符路径。
+## 三十五、上传仓库（2026-12-26，用户 m01326）
+
+- 目的：把 12-24 ~ 12-26 的工作区改动推到 GitHub（`github:TODO-TECH/dsh-yukkuli`），
+  让 `dsh plugin --profile <profile> add github:TODO-TECH/dsh-yukkuli` 装到的是新代码。
+- 通道目录：`dist/git-push/dsh-yukkuli/`（**唯一保留 `.git` 的那份拷贝**；`dist/` 下其它通道
+  目录 12-24 已清理，`pack.cjs` 重跑会把通道目录整个清掉，别把 `.git` 放进去）。
+- 同步方式：按 `git ls-files -z` 的 **99 个跟踪文件**逐个从工作区覆盖拷贝，
+  再补 7 个新文件 —— `plugin/lib/speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 与
+  `plugin/test/speaker.test.cjs` / `presence.test.cjs` / `tui-ui.test.cjs` / `tui-presence.test.cjs`。
+  拷完按 MD5 复核 **99/99 一致，0 差异**。
+- 未纳入仓库：工作区根的 `PLAN-tts-plugin.md`、`报告.md`、`角色音色对照.md`（草稿），
+  以及 `dist/`、`_src/`、`工具/`、`zh-yukuuri-main/`、任何 `node_modules` 与 lockfile。
+- 上传前检查：
+  - 敏感信息正则 `api_key|secret|passw|BEGIN .*PRIVATE|npm_…` **仅 1 处命中**，
+    且是 WORKLOG 里描述这个正则的那一行本身（假阳性）；
+  - `*.dll` / `*.node` / `*.exe` / `*.zip` / `*.tgz` **零命中**（SDK 二进制没混进仓库）；
+  - 三份 `package.json` **无 BOM**，版本 0.3.1 / 0.3.1 / 1.1.0。
+- 提交：`c50f622`「feat(tui): TUI 端播放控制与跨窗口单扬声器 + 中英 README 补齐 TUI 说明」，
+  **23 文件变更（+3807 / -144）**。身份用 `git -c user.name=… -c user.email=…` 传参，不写 git 配置。
+- 推送：`main` 由 `8150f7a` 推到 `c50f622`；`git ls-remote origin main` 与本地 HEAD 一致，
+  无未推送提交。凭据走 **Windows 凭据管理器里已存的 `git:https://github.com` 条目**，
+  不需要交互式登录，也不需要内联代理（本次直连成功）。
+- 标签：`v0.3.0` / `v0.3.1` 已在，**未移动、未新增**；版本号仍是 0.3.1。
+  `dist/npm` 等分发通道 12-24 已清理，需要产物时重跑 `node packaging/pack.cjs`。
 
