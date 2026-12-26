@@ -36,6 +36,7 @@ const DIST = path.join(REPO, 'dist');
 const RUNTIME_ROOT = [
   'package.json',
   'README.md',
+  'README.en.md', // npm 也会自动带上（README*），离线树要跟 npm pack 对齐
   'LICENSE',
   'plugin/cordis.patch.yml',
   'plugin/lib',

@@ -4,7 +4,7 @@
 > 配套文档：用法看 [`plugin/README.md`](plugin/README.md)，来历看 [`WORKLOG.md`](WORKLOG.md)，
 > 自动执行的硬规矩看 [`AGENTS.md`](AGENTS.md)，合成核心看 [`core/README.md`](core/README.md)。
 
-**版本**：插件 0.3.1 / core 1.1.0 　**快照时间**：2026-11-17 　**验证环境**：Windows 10 19041 / Node v24.13.0 / DSH 0.2.2-rc.1
+**版本**：插件 0.4.0 / core 1.1.0 　**快照时间**：2026-11-17 　**验证环境**：Windows 10 19041 / Node v24.13.0 / DSH 0.2.2-rc.1
 **最近兼容性核对（2026-12-23）**：Windows / Node v26.14.0 / DSH 0.3.0-rc.2（Web profile）。宿主插件行与两个客户端 slot 均为 active，SDK 自检及 Node 26 内存合成通过；根清单已声明 `engines.dsh: ^0.3.0-rc.2`。上面一行保留为历史快照。
 **许可**：MIT 　**发布形态**：**一个 npm 包** `dsh-yukkuri-tts`（core 随包分发，不单独发）；`github:` 通道装的是同一份仓库根清单
 **仓库**：https://github.com/ODO-TECH/dsh-yukkuli（仓库名与 npm 包名**不一致**：仓库叫 dsh-yukkuli，包叫 dsh-yukkuri-tts）
@@ -30,6 +30,8 @@
 
 > **2026-12-23 补记**：新增 `plugin/lib/speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 三个运行文件（TUI 停止交互与跨窗口单扬声器，见 [`WORKLOG.md`](WORKLOG.md) 第二十七章）。`dist/` 尚未重打包：旧暂存仍是 35 文件；重跑 `node packaging/pack.cjs` 后 npm 通道应为 **38 文件**。
 
+> **2026-12-26 补记（0.4.0）**：版本号抬到 **0.4.0**（根清单 + plugin 开发清单 + plugin lock），已重跑 `node packaging/pack.cjs`：npm 通道 **39 文件** / github 通道 106 文件 / 离线通道 460 文件；`dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz`（107595 B / 39 条）与 `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip`（6.9 MB / 566 条）已重出。**没上传 Release 资产**（缺 API 令牌），git 源市场索引那条 0.4.0 条目已指到发布提交。
+
 > **2026-12-23 二次补记**：对入口与协调模块做低风险去重，并修复 `player-tui.cjs` 旧 mpv 异步 exit 误推进新一轮队列的代际竞态；新增 1 个回归用例，测试总数 **28 文件 / 183 例**。细节见 [`WORKLOG.md`](WORKLOG.md) 第二十八章。
 
 > **2026-12-24 清理**：删除了 `dist/` 下的旧暂存（`npm/` `github/` `offline/` `manifests/` `market/` `tarballs/` `zip/` `MANIFEST.txt`）、重复的 `sdk/` 副本、`_src/node_modules`、`工具/node_modules`、临时音频与 `.e2e-tmp` / `.npm-cache`；`dist/` 只保留 `git-push/`（本地 git 克隆）。需要分发产物时重跑 `node packaging/pack.cjs`。
@@ -48,7 +50,7 @@
 油库里语音/
 ├── package.json            ← **唯一对外发布的清单**（npm 与 github: 通道都用它）
 ├── plugin/                 ← DSH 插件（本次交付主体）
-│   ├── package.json        0.3.1，ESM，**private**：开发清单，只为跑测试
+│   ├── package.json        0.4.0，ESM，**private**：开发清单，只为跑测试
 │   ├── cordis.patch.yml    4 行，把插件挂进 DSH 的 bundle
 │   ├── lib/index.js        宿主半边：路由 + 命令 + 轮次幂等 + 段队列
 │   ├── lib/client.js       Web 客户端：播放器 + 设置页 + 单例
@@ -372,13 +374,13 @@ require('./src')         → OK，导出 12 个成员
 
 ### 已决定不发 npm（2026-11-18 用户拍板）——免 npm 分发已落地
 
-**只存在一个可发布包**：仓库根 `package.json`（`dsh-yukkuri-tts` 0.3.1）。core 随包分发，
+**只存在一个可发布包**：仓库根 `package.json`（`dsh-yukkuri-tts` 0.4.0）。core 随包分发，
 `plugin/package.json` 与 `core/package.json` 都标了 `private: true`，是开发期清单，
 **任何时候别把它们发出去**（plugin 那份与根包同名，发出去会互相覆盖）。
 
 根清单仍是可发布形态（`files` 白名单、`license: MIT`、`main: plugin/lib/index.js`、
 `engines.node >= 22`、`repository` / `homepage` / `bugs` 齐备），实测 `npm pack --dry-run` =
-**35 文件**。但用户决定不走 npm（「太麻烦了」），改走三条免 npm 的路，**都已落地**：
+**39 文件**（0.4.0）。但用户决定不走 npm（「太麻烦了」），改走三条免 npm 的路，**都已落地**：
 
 1. **git 源市场索引**：`market/index.json` + GitHub Pages，
    `https://odo-tech.github.io/dsh-yukkuli/market/index.json`（实测 200 / 零重定向）
@@ -405,7 +407,7 @@ tarball 与离线 zip 留作免 npm / 离线安装用；装法见 `packaging/off
 `profiles\web\node_modules\dsh-yukkuri-tts` 是一个**实体目录**（`LinkType` 为空，不是 junction）。
 
 **2026-11-22 已删掉本地 `file:` 安装，改用发行版仓库装（两个 profile 都是 `github:ODO-TECH/dsh-yukkuli`）。**
-装的是仓库 `main` 的 tarball（pnpm 从 codeload 取，整棵树约 1 MB，含 `core/`），版本 0.3.1。
+装的是仓库 `main` 的 tarball（pnpm 从 codeload 取，整棵树约 1 MB，含 `core/`），版本 0.4.0。
 装完实测：10 条路由齐全、`/yukkuri sdk` 返回 ✓、`/say` 合成 200 / 61–67ms。
 
 **结论：改源码不会自动生效。** 发行版这条路要走「打包 → push → 重装 → 重启」四步；
@@ -561,15 +563,17 @@ node packaging/pack.cjs --no-deps       # 离线树不带 node_modules（快速�
 |---|---|---|
 | npm | `dist/npm/dsh-yukkuri-tts/` | 只有运行文件 + README + LICENSE；`test/`、`docs/`、`demo*.cjs`、lockfile 都不进 |
 | GitHub | `dist/github/repo/` | 源码 + 测试 + 文档 + 上架物料 + 样音；`node_modules`、`sdk/`、`_src/`、`工具/`、临时 wav、`.lnk`、lockfile 都不进 |
-| 离线 | `dist/offline/dsh-yukkuri-tts/` | 与 `github:` 通道**装进 node_modules 的那 35 文件**一致，外加预装依赖与 `安装.md` |
+| 离线 | `dist/offline/dsh-yukkuri-tts/` | 与 `github:` 通道**装进 node_modules 的那 39 文件**一致，外加预装依赖与 `安装.md` |
 | 本地目录 | 无产物 | 直接用工作树 |
 
-核对真实清单用 `npm pack --dry-run`（不写 tarball）。合并成单包后实测 **35 文件**（解包 193.9 kB），
+核对真实清单用 `npm pack --dry-run`（不写 tarball）。合并成单包后实测 **39 文件**（解包 283 kB），
 与 `dist/npm/dsh-yukkuri-tts/` 暂存树逐一对上（合并前是插件 11 + core 22 两个包）。
 
-> **为什么是 35 而不是 31**：npm 把 README / LICENSE 当「always included」，`files` 白名单
-> 删不掉，连 `!plugin/README.md` 这种否定写法也压不住（实测）。多出来的 4 个就是
-> `plugin/README.md`、`plugin/LICENSE`、`core/README.md`、`core/LICENSE`。
+> **为什么是 39**：`files` 白名单实际装进 **33** 个（`plugin/lib` 10 + `core/src` 19 +
+> `plugin/cordis.patch.yml` + `core/package.json` + `README.md` + `LICENSE`），
+> npm 再强制塞 **6** 个（`package.json`、`README.en.md`、`plugin/README.md`、`plugin/LICENSE`、
+> `core/README.md`、`core/LICENSE`）—— 白名单删不掉，连 `!plugin/README.md` 这种否定写法也压不住（实测）。
+> 0.3.1 时是 35 个；0.4.0 多的 4 个是 `README.en.md` 与三个 `lib` 模块（`speaker` / `presence` / `tui-ui`）。
 
 > 离线包 27 MB 里 19 MB 是 `v86`：天子 / 帕秋莉 / 低音帕秋莉走 AquesTalk1（官方只发 32 位 DLL），
 > 靠 `aquestalk.js` 的 v86 WASM 模拟跑，是必需依赖，不能为了瘦身删掉。

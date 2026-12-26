@@ -1240,3 +1240,37 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
 - 标签：`v0.3.0` / `v0.3.1` 已在，**未移动、未新增**；版本号仍是 0.3.1。
   `dist/npm` 等分发通道 12-24 已清理，需要产物时重跑 `node packaging/pack.cjs`。
 
+---
+
+## 三十六、版本号抬到 0.4.0 并重新打包（2026-12-26）
+
+- 起因：问「现在市场是什么版本号」，答 0.3.1；用户决定「那就打包成 0.4.0」。
+- 版本号：`0.3.1` → **`0.4.0`**（走 minor 位，因为 TUI 支持是面向用户的一批新能力）。
+  改了三处：根 `package.json`（对外发布清单）、`plugin/package.json`（开发清单）、
+  `plugin/package-lock.json`（两处 version）。`core/package.json` 仍是 **1.1.0** —— core 是
+  独立版本线，不跟插件一起抬。三份清单复核**无 BOM**。
+- 打包脚本小改：`packaging/pack.cjs` 的 `RUNTIME_ROOT` 加上 `'README.en.md'` —— npm 本来就会
+  自动带上它，离线树要跟 `npm pack` 的结果对齐，不然清单数对不上。
+- 重跑 `node packaging/pack.cjs`：npm 通道 **39 文件 / 283 kB**、github 通道 106 文件 / 1.2 MB、
+  离线通道 460 文件 / 27.2 MB；清单落在 `dist/MANIFEST.txt` 与 `dist/manifests/*.txt`。
+  39 = 白名单装进 33（plugin/lib 10 + core/src 19 + cordis.patch.yml + core/package.json +
+  README.md + LICENSE）+ npm 强制塞 6（package.json / README.en.md / plugin/README.md /
+  plugin/LICENSE / core/README.md / core/LICENSE）。0.3.1 时是 35，多出的 4 个是 `README.en.md`
+  与三个 `lib` 模块（`speaker` / `presence` / `tui-ui`）。
+- 产物：
+  - `dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz` —— **107595 B**，39 条目，已确认含
+    `package/plugin/lib/{speaker,presence,tui-ui}.cjs` 与各级 README；
+  - `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip` —— **7193539 B（≈6.9 MB）**，566 条目
+    （用 `C:\Windows\System32\tar.exe -caf <zip> -C <dist\offline> dsh-yukkuri-tts` 打的）。
+- 回归（`YUKKURI_MUTE=1`，逐文件 `node <file>`，退出码全 0）：
+  **plugin 28 文件 / 193 例**、**core 15 文件 / 90 例**。
+- 发布流程：工作区改动同步进 `dist/git-push/dsh-yukkuli/` → 提交「release: 0.4.0」→ 推送 main
+  → 打标签 `v0.4.0` 并推送 → `market/index.json` 增加 **0.4.0** 条目（`source.commit` 指发布
+  提交、`publishTimestamp` 取当时 epoch）→ 提交推送。标签 `v0.3.0` / `v0.3.1` 不动。
+- **发布限制**：GH_TOKEN / GITHUB_TOKEN 为空，**0.4.0 的 tgz 与 zip 没有上传成 GitHub Release
+  资产**（产物只在本机 `dist/` 里）；`marketplace/ODO-TECH__dsh-yukkuli.yml` 的 `tarball:`
+  仍指旧的 `v0.3.0` 资产。要发资产需要 API 令牌。
+- 升级提示：profile 里装的是**快照拷贝**，版本号抬了不会自动生效 —— 要
+  `dsh plugin --profile <profile> add github:ODO-TECH/dsh-yukkuli`（或 `file:<仓库绝对路径>`）
+  重装，再重启对应端的 DSH。
+

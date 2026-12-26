@@ -198,7 +198,7 @@ DSH 只接受这两个形状：
 
 | 清单文件 | 身份 | 谁在用 |
 |---|---|---|
-| `package.json`（仓库根） | **`dsh-yukkuri-tts` 0.3.1，唯一对外清单** | `add github:ODO-TECH/dsh-yukkuli`；DSH 市场索引（git 源）；插件索引扫描。**npm 不发**（2026-11-18 决策） |
+| `package.json`（仓库根） | **`dsh-yukkuri-tts` 0.4.0，唯一对外清单** | `add github:ODO-TECH/dsh-yukkuli`；DSH 市场索引（git 源）；插件索引扫描。**npm 不发**（2026-11-18 决策） |
 | `plugin/package.json` | `private: true`，开发清单 | 只为在 `plugin/` 里跑测试（react / react-dom）。**别发** —— 它与根包同名 |
 | `core/package.json` | `private: true`，开发清单 | 声明 `type: commonjs` + 在 `core/` 里跑测试。**别发** |
 
@@ -256,11 +256,13 @@ DSH 只接受这两个形状：
    `v0.3.0/dsh-yukkuri-tts-0.3.0.tgz`（35 文件 / 74352 B，awesome 条目的 `tarball:` 指它）、
    awesome 收录 PR [#16451](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16451)。
    免 npm 安装用的 tgz / 离线 zip 旧产物已随 2026-12-24 清理删除，需要时按 `HANDOFF.md` §9
-   重出。`plugin/` 与 `core/` 那两份清单是 `private`，**任何时候都别发**。
+   重出；**0.4.0 的两份产物已在 2026-12-26 重新打出**（`dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz`、
+   `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip`），但**没上传成 Release 资产**（缺 API 令牌）。
+   `plugin/` 与 `core/` 那两份清单是 `private`，**任何时候都别发**。
 4. ✅ **`repository` 字段** —— 三份 `package.json` 都已填（plugin / core 带 `directory`），
    根 README 的 `<这个仓库>` 占位也换成了真 URL。
 5. **`core/package-lock.json` 仍漂移** —— core lock `1.0.0` vs 包 `1.1.0`；
-   plugin lock 已于 2026-12-23 随 React 19 开发依赖刷新到 `0.3.1`。
+   plugin lock 已随 React 19 开发依赖刷新，版本号跟着清单抬到 `0.4.0`（2026-12-26）。
    **跑一次 `npm install` 会自愈**，别手改。暂存树里**刻意不带 lockfile**：
    带着漂移的 lock 会让 `npm ci` 直接失败。
 6. **打包已固化成脚本** —— `node packaging/pack.cjs` 按通道暂存极简产物到 `dist/`，

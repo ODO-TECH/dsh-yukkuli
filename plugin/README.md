@@ -125,8 +125,9 @@ dsh plugin --profile web remove dsh-yukkuri-tts
 node packaging/pack.cjs          # 在仓库根跑
 ```
 
-> 新增了 `speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 三个 `lib` 模块，重跑 `node packaging/pack.cjs`
-> 后 npm 通道应为 38 个文件**（`npm pack --dry-run` 实测）；旧的 35 文件暂存与 tarball/zip 已于 2026-12-24 清理。
+> 新增了 `speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 三个 `lib` 模块，0.4.0 重跑 `node packaging/pack.cjs`
+> 后 npm 通道为 **39 个文件**（`npm pack --dry-run` 实测）；tarball 与离线 zip 已按 0.4.0 重新打出
+> （`dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz` / `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip`）。
 它是**仓库根**那份清单打出来的：`plugin/lib` + `cordis.patch.yml` + `core/src` +
 `core/package.json` + 各级 README / LICENSE。`test/`、`docs/`、`demo*.cjs`、lockfile 都不进包。
 
