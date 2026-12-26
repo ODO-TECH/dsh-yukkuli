@@ -46,6 +46,15 @@
       },
       "versions": [
         {
+          "version": "0.4.0",
+          "publishTimestamp": 1798273976,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/ODO-TECH/dsh-yukkuli",
+            "commit": "1ac4cba4231f76288f733671501ed0ad98fe6040"
+          }
+        },
+        {
           "version": "0.3.1",
           "publishTimestamp": 1798273124,
           "source": {

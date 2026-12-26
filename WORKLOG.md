@@ -1273,4 +1273,14 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
 - 升级提示：profile 里装的是**快照拷贝**，版本号抬了不会自动生效 —— 要
   `dsh plugin --profile <profile> add github:ODO-TECH/dsh-yukkuli`（或 `file:<仓库绝对路径>`）
   重装，再重启对应端的 DSH。
+- **发布实况**（2026-12-26）：提交 `1ac4cba`「release: 0.4.0（TUI 播放控制与跨窗口单扬声器；
+  npm 通道 39 文件）」已推到 `main`；标签 `v0.4.0`（annotated）已推送，指向同一个提交；
+  `market/index.json` 新增 **0.4.0** 条目（`source.commit=1ac4cba…`、`publishTimestamp=1798273976`），
+  0.3.1 那条保持不动。
+- **发布时踩的坑（网络）**：`git push` 连 `github.com:443` 超时 21s 失败，但同一时刻 `curl.exe` 与
+  .NET 的 `Invoke-WebRequest` 访问 `https://github.com` 都正常。原因是 git 自带的 libcurl 用
+  **c-ares 自行解析 DNS**，拿到 `20.247.166.64`（连不上）；Windows 侧解析到 `20.205.243.166`
+  （可连）。绕法：`git config http.curloptResolve github.com:443:20.205.243.166`
+  （已写进 `dist/git-push/dsh-yukkuli/.git/config`，只影响这份推送副本）。
+  **这个 IP 会被 GitHub 换**，换机或换网后若 push 又超时，换成当时 curl 能连通的那个 IP 即可。
 

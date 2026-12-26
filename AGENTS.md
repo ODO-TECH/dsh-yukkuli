@@ -245,8 +245,11 @@ DSH 只接受这两个形状：
 ## 当前最该做的事（按优先级）
 
 1. ✅ **仓库已建好并 push** —— 在 `dist/git-push/dsh-yukkuli/`（`dist/github/repo/` 的**拷贝**，
-   别把 `.git` 放进通道目录，`pack.cjs` 会清它们）里 `git init -b main` + 提交 + `v0.3.0` 标签；
-   远端 `main` @ `0ac3255`（93 文件）、`pushed_at 2026-11-17T12:54:38Z`。
+   别把 `.git` 放进通道目录，`pack.cjs` 会清它们）里 `git init -b main` + 提交 + 版本标签；
+   远端 `main` @ **`1ac4cba`**（**106 文件**，2026-12-26 的 0.4.0 发布提交）、
+   标签 `v0.3.0` / `v0.3.1` / **`v0.4.0`**、`pushed_at 2026-11-17T12:54:38Z`。
+   ⚠️ 本机 git 推送需 `git config http.curloptResolve github.com:443:20.205.243.166`
+   （git 的 c-ares 解析到的 GitHub IP 连不上，见 `WORKLOG.md` 第三十六章；IP 会变）。
    topic / description / LICENSE 追加段**已于 2026-11-18 处理完**（topics 走 `PUT /repos/…/topics`，
    `PATCH` 不吃 topics；三份 LICENSE 只留标准 MIT）。DSH 市场索引 `market/index.json` 已随
    GitHub Pages 上线并实测 200 / 零重定向。状态明细见 [`marketplace/README.md`](marketplace/README.md)。
