@@ -37,8 +37,7 @@ Audio samples live in [`output-chars/`](https://github.com/ODO-TECH/dsh-yukkuli/
 
 - **Windows** (the only platform this has been verified on)
 - **Node.js ≥ 22** and **DSH** (the `dsh` command has to be available)
-- **AquesTalk SDK** — you have to obtain it yourself (from [yukumo.net](https://www.yukumo.net/) or from the
-  netdisk link below); this repository **does not contain** its binaries
+- **AquesTalk SDK** — you have to obtain it yourself (from [yukumo.net](https://www.yukumo.net/)); this repository **does not contain** its binaries
 - **mpv** — only the TUI build needs it, the Web build does not
 
 ### 1. Put the SDK in place
@@ -60,9 +59,6 @@ emulated locally by `aquestalk.js` (v86), which already ships as a dependency �
 another SDK**.
 
 If you install it somewhere else, point the environment variable `YUKKURI_SDK_ROOT` at it.
-
-> I also prepared the official SDK files: **<https://wwbfp.lanzout.com/b0o0mfwmb>**, extraction code
-> **`1qac`**. Download, unzip, and place them following the layout above.
 
 > ⚠️ **The path must be pure ASCII.** AqKanji2Koe reads the dictionary path as ANSI, so a path containing
 > non-ASCII characters makes `Create` fail with
@@ -268,8 +264,7 @@ The code is released under **MITNC-1.0 (MIT + NO CLAUDE)** — see
 
 **No AquesTalk SDK binaries or dictionaries are included.** The terms of use for AquesTalk / AqKanji2Koe
 belong to [eBike / 株式会社アクエスト](https://www.aquestalk.com/) and yukumo.net; obtain them yourself and
-follow their terms. The copy on the netdisk is the same official package and stays the property of those
-parties — sharing a link is not a redistribution license, so please check that your use complies.
+follow their terms.
 Rights related to the Touhou Project and its characters belong to 上海アリス幻樂団 / ZUN.
 This project is an unofficial fan tool and is not affiliated with any of the above.
 
