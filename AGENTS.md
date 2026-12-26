@@ -256,11 +256,13 @@ DSH 只接受这两个形状：
 2. **`test:run` 脚本** —— 把逐文件直跑固化下来，让 CI 与本地对得上。
 3. **npm 不发了**（用户 2026-11-18 拍板：「太麻烦了」）。免 npm 的三条路都已落地：
    git 源市场索引（`market/index.json` + GitHub Pages）、Release 资产
-   `v0.3.0/dsh-yukkuri-tts-0.3.0.tgz`（35 文件 / 74352 B，awesome 条目的 `tarball:` 指它）、
+   `v0.4.0/dsh-yukkuri-tts-0.4.0.tgz`（39 文件 / 107399 B）与
+   `v0.4.0/dsh-yukkuri-tts-offline-0.4.0.zip`（7193262 B，2026-12-26 已上传；
+   `marketplace/ODO-TECH__dsh-yukkuli.yml` 的 `tarball:` 指 tgz）、
    awesome 收录 PR [#16451](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16451)。
    免 npm 安装用的 tgz / 离线 zip 旧产物已随 2026-12-24 清理删除，需要时按 `HANDOFF.md` §9
-   重出；**0.4.0 的两份产物已在 2026-12-26 重新打出**（`dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz`、
-   `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip`），但**没上传成 Release 资产**（缺 API 令牌）。
+   重出；**0.4.0 的两份产物已在 2026-12-26 重新打出并上传成 Release 资产**（release id 498233964，
+   细节见 `WORKLOG.md` 第三十七章）。
    `plugin/` 与 `core/` 那两份清单是 `private`，**任何时候都别发**。
 4. ✅ **`repository` 字段** —— 三份 `package.json` 都已填（plugin / core 带 `directory`），
    根 README 的 `<这个仓库>` 占位也换成了真 URL。

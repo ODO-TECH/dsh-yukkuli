@@ -1258,18 +1258,20 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
   plugin/LICENSE / core/README.md / core/LICENSE）。0.3.1 时是 35，多出的 4 个是 `README.en.md`
   与三个 `lib` 模块（`speaker` / `presence` / `tui-ui`）。
 - 产物：
-  - `dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz` —— **107595 B**，39 条目，已确认含
+  - `dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz` —— **107399 B**，39 条目，已确认含
     `package/plugin/lib/{speaker,presence,tui-ui}.cjs` 与各级 README；
-  - `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip` —— **7193539 B（≈6.9 MB）**，566 条目
+  - `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip` —— **7193262 B（≈6.9 MB）**，566 条目
     （用 `C:\Windows\System32\tar.exe -caf <zip> -C <dist\offline> dsh-yukkuri-tts` 打的）。
+  - 这两个数字是**第三十七章**里按最终 README 重打包后的值（早期一版是 107595 B / 7193539 B，
+    差别只来自 README 删掉网盘链接那一段）。
 - 回归（`YUKKURI_MUTE=1`，逐文件 `node <file>`，退出码全 0）：
   **plugin 28 文件 / 193 例**、**core 15 文件 / 90 例**。
 - 发布流程：工作区改动同步进 `dist/git-push/dsh-yukkuli/` → 提交「release: 0.4.0」→ 推送 main
   → 打标签 `v0.4.0` 并推送 → `market/index.json` 增加 **0.4.0** 条目（`source.commit` 指发布
   提交、`publishTimestamp` 取当时 epoch）→ 提交推送。标签 `v0.3.0` / `v0.3.1` 不动。
-- **发布限制**：GH_TOKEN / GITHUB_TOKEN 为空，**0.4.0 的 tgz 与 zip 没有上传成 GitHub Release
-  资产**（产物只在本机 `dist/` 里）；`marketplace/ODO-TECH__dsh-yukkuli.yml` 的 `tarball:`
-  仍指旧的 `v0.3.0` 资产。要发资产需要 API 令牌。
+- ~~**发布限制**：GH_TOKEN / GITHUB_TOKEN 为空，0.4.0 的 tgz 与 zip 没有上传成 GitHub Release
+  资产~~ —— **已在第三十七章解除**：用户给了一个 fine-grained 令牌并补上写权限，两份资产现已上传，
+  `marketplace/ODO-TECH__dsh-yukkuli.yml` 的 `tarball:` 也改指 `v0.4.0`。
 - 升级提示：profile 里装的是**快照拷贝**，版本号抬了不会自动生效 —— 要
   `dsh plugin --profile <profile> add github:ODO-TECH/dsh-yukkuli`（或 `file:<仓库绝对路径>`）
   重装，再重启对应端的 DSH。
@@ -1283,4 +1285,35 @@ web 1.4 s / dsh-tui 782 ms，均 exit 0。
   （可连）。绕法：`git config http.curloptResolve github.com:443:20.205.243.166`
   （已写进 `dist/git-push/dsh-yukkuli/.git/config`，只影响这份推送副本）。
   **这个 IP 会被 GitHub 换**，换机或换网后若 push 又超时，换成当时 curl 能连通的那个 IP 即可。
+
+## 三十七、v0.4.0 GitHub Release 发布 + README 同步（2026-12-26）
+
+- 起因：用户给了一个 fine-grained PAT（写在 `D:\Documents\.dsh\.gh-token`）并补上写权限；
+  同时要求「我改了 github 上的 readme，把之前的 SDK 云盘链接删掉了，同步一下」。
+- **README 同步**：远端 main 已比本会话的推送前进 —— `61701a0 docs: remove AquesTalk SDK netdisk
+  link (redistribution risk)`（只改 `README.md` / `README.en.md`，删掉 lanzout 网盘链接与再分发授权段落）。
+  按远端 patch 在本地做同样删除，再把 `README.en.md` 行尾统一回 CRLF（apply_patch 会把整文件转成 LF），
+  结果与远端 blob **字节级一致**；工作区与推送副本 106 个跟踪文件 MD5 全一致；推送副本已 ff 到 `61701a0`。
+- **Release 已创建**：`POST /repos/ODO-TECH/dsh-yukkuli/releases` → **201**，release id **498233964**，
+  标签 `v0.4.0`，<https://github.com/ODO-TECH/dsh-yukkuli/releases/tag/v0.4.0>，draft / prerelease 均为 false，
+  `published_at=2026-12-26T09:15:36Z`，发布说明为中文（正常渲染）。
+- **资产换了两次**：第一版产物（16:33 打的 tgz / zip）里还带着旧 README（网盘链接那版），
+  于是按最终 README 重跑 `node packaging/pack.cjs` → `npm pack --pack-destination` → `tar.exe -caf` 重打包，
+  先 `DELETE` 旧资产（204）再重传。最终资产：
+  - `dsh-yukkuri-tts-0.4.0.tgz` —— id **945585902** / **107399 B** / state uploaded（39 文件）
+  - `dsh-yukkuri-tts-offline-0.4.0.zip` —— id **945586379** / **7193262 B** / state uploaded（566 条目）
+- **校验**：tgz 从 Release 下载回来 HTTP 200 / 107399 B，SHA256 与本地**逐字节一致**，解包出的
+  `package/README.md` 已无网盘链接；zip 在 API 侧确认 size / state 正确，但本机下载在 302 跳
+  `objects.githubusercontent.com` 之后超时或 502 —— 是本机加速器对大文件 CDN 的问题，不是资产问题。
+- **市场条目**：`marketplace/ODO-TECH__dsh-yukkuli.yml` 的 `tarball:` 由 `v0.3.0` 改指 `v0.4.0` 的 tgz URL。
+- **网络绕法（本机 hosts 把 GitHub 域名指到 127.0.0.1 的加速器）**：所有 GitHub API 调用都要
+  `--resolve <host>:443:<真实IP> --noproxy '*'`。实测可用 IP：`api.github.com` → 140.82.113.6、
+  `github.com` → 140.82.113.3、**`uploads.github.com` → 20.205.243.161**（用 doh.pub 的 DoH 查真实 DNS：
+  `uploads.github.com` → CNAME `alambic-origin.githubusercontent.com` → 20.205.243.161）。
+  `uploads.github.com` 换成 140.82.11x.6 一律 404 JSON，用 `.3` 会 301 跳网页版返回 422 HTML ——
+  **资产上传只有 20.205.243.161 这条路通**。git 推送另用 `git config http.curloptResolve github.com:443:<IP>`。
+- **令牌权限的坑**：fine-grained 令牌没勾写权限时，`POST /releases`、`POST /git/refs`、`POST /issues`
+  全部 403 `Resource not accessible by personal access token`，而 `GET /repos/…` 的 `permissions` 字段
+  仍显示 `admin=true` —— **不能拿它判断有没有写权限**，判据只有 POST 的返回码。
+- **安全提醒**：令牌已贴在会话日志里，事后应到 GitHub 设置页 revoke 掉。
 

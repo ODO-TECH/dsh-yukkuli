@@ -30,7 +30,7 @@
 
 > **2026-12-23 补记**：新增 `plugin/lib/speaker.cjs` / `presence.cjs` / `tui-ui.cjs` 三个运行文件（TUI 停止交互与跨窗口单扬声器，见 [`WORKLOG.md`](WORKLOG.md) 第二十七章）。`dist/` 尚未重打包：旧暂存仍是 35 文件；重跑 `node packaging/pack.cjs` 后 npm 通道应为 **38 文件**。
 
-> **2026-12-26 补记（0.4.0）**：版本号抬到 **0.4.0**（根清单 + plugin 开发清单 + plugin lock），已重跑 `node packaging/pack.cjs`：npm 通道 **39 文件** / github 通道 106 文件 / 离线通道 460 文件；`dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz`（107595 B / 39 条）与 `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip`（6.9 MB / 566 条）已重出。**没上传 Release 资产**（缺 API 令牌），git 源市场索引那条 0.4.0 条目已指到发布提交。
+> **2026-12-26 补记（0.4.0）**：版本号抬到 **0.4.0**（根清单 + plugin 开发清单 + plugin lock），已重跑 `node packaging/pack.cjs`：npm 通道 **39 文件** / github 通道 106 文件 / 离线通道 460 文件；`dist/tarballs/dsh-yukkuri-tts-0.4.0.tgz`（**107399 B** / 39 条）与 `dist/zip/dsh-yukkuri-tts-offline-0.4.0.zip`（**7193262 B** / 566 条）已重出。**GitHub Release `v0.4.0` 已发布**（release id 498233964，两份资产都上传并替换过一轮 —— 第一版产物里还带着旧 README，删网盘链接后重打包重传；tgz 下载回来 SHA256 与本地逐字节一致）。git 源市场索引那条 0.4.0 条目已指到发布提交，`marketplace/ODO-TECH__dsh-yukkuli.yml` 的 `tarball:` 已改指 `v0.4.0`。细节见 [`WORKLOG.md`](WORKLOG.md) 第三十七章。
 
 > **2026-12-23 二次补记**：对入口与协调模块做低风险去重，并修复 `player-tui.cjs` 旧 mpv 异步 exit 误推进新一轮队列的代际竞态；新增 1 个回归用例，测试总数 **28 文件 / 183 例**。细节见 [`WORKLOG.md`](WORKLOG.md) 第二十八章。
 
@@ -384,7 +384,9 @@ require('./src')         → OK，导出 12 个成员
 
 1. **git 源市场索引**：`market/index.json` + GitHub Pages，
    `https://odo-tech.github.io/dsh-yukkuli/market/index.json`（实测 200 / 零重定向）
-2. **Release 资产**：`v0.3.0/dsh-yukkuri-tts-0.3.0.tgz`（74052 B），awesome 条目的 `tarball:` 指它
+2. **Release 资产**：`v0.4.0/dsh-yukkuri-tts-0.4.0.tgz`（**107399 B**，39 文件）与
+   `v0.4.0/dsh-yukkuri-tts-offline-0.4.0.zip`（**7193262 B**，566 条目），已上传（release id 498233964）；
+   `marketplace/ODO-TECH__dsh-yukkuli.yml` 的 `tarball:` 指 tgz
 3. **awesome 收录 PR**：[#16451](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16451)
 
 tarball 与离线 zip 留作免 npm / 离线安装用；装法见 `packaging/offline-install.md` 与根 README。
